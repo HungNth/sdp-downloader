@@ -89,6 +89,25 @@ class TikwmEngine:
         return EngineResult(self.name, "sent" if sent else "fail")
 
 
+class DouyinShareEngine:
+    name = "douyin_share"
+
+    def __init__(self, video: Callable[..., Awaitable]):
+        self.video = video
+
+    async def run(self, request: EngineRequest) -> EngineResult:
+        if request.audio:
+            return EngineResult(self.name, "unavailable")
+        status = await self.video(
+            request.bot,
+            request.message,
+            request.url,
+            request.url,
+            allow_silent=not request.strict,
+        )
+        return EngineResult(self.name, status)
+
+
 class EngineRegistry:
     def __init__(self, engines: list[Engine]):
         self.engines = {engine.name: engine for engine in engines}

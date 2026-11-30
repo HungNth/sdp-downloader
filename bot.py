@@ -83,7 +83,7 @@ from sdp.settings import SettingsRepository
 from sdp.database import Database
 from sdp.migrations import MIGRATIONS, EVENT_COLUMNS, migrate
 from sdp.queue import FairJobQueue as _FairJobQueue
-from sdp.engines import EngineRequest, EngineRegistry, YtdlpEngine, CobaltEngine, TikwmEngine
+from sdp.engines import EngineRequest, EngineRegistry, YtdlpEngine, CobaltEngine, TikwmEngine, DouyinShareEngine
 
 class FairJobQueue(_FairJobQueue):
     def __init__(self):
@@ -339,7 +339,7 @@ SERVICES = {
                "engines": ("ytdlp", "cobalt"),
                "pats": [r"(?:www\.|vm\.|vt\.|m\.)?tiktok\.com/[^\s]*"]},
     "douyin": {"label": "Douyin", "default": False, "tier": "basic",
-               "engines": ("ytdlp",),
+               "engines": ("douyin_share", "ytdlp"),
                "pats": [r"(?:www\.|v\.|m\.)?douyin\.com/[^\s]*",
                         r"(?:www\.|m\.)?iesdouyin\.com/[^\s]*"]},
     "instagram": {"label": "Instagram", "default": True, "tier": "basic", "strip": True,
@@ -2363,6 +2363,10 @@ async def _video_with_cache(bot, message, cache_url, dl_url, ladder, prefer_merg
     return await _downloaders._video_with_cache(bot, message, cache_url, dl_url, ladder, prefer_merge, allow_silent)
 
 
+async def _douyin_share_with_cache(bot, message, cache_url, dl_url, allow_silent=True):
+    return await _downloaders._douyin_share_with_cache(bot, message, cache_url, dl_url, allow_silent)
+
+
 # ----------------------------------------------------------------------------
 # Route one link
 # ----------------------------------------------------------------------------
@@ -2508,6 +2512,7 @@ def engine_registry(plat=None):
     allow_secondary = bool(COBALT_FALLBACK_URL) and plat != "douyin"
     return EngineRegistry([
         YtdlpEngine(_video_with_cache, try_ytdlp_audio, try_ytdlp_send),
+        DouyinShareEngine(_douyin_share_with_cache),
         CobaltEngine(handle_cobalt, cobalt_on),
         TikwmEngine(handle_tikwm),
         CobaltEngine(secondary, lambda: allow_secondary, name="cobalt_secondary"),
@@ -3670,6 +3675,7 @@ _downloaders = downloaders.Downloaders(downloaders.Dependencies(
     url_is_safe=lambda *args, **kwargs: url_is_safe(*args, **kwargs),
     validate_media=lambda *args, **kwargs: validate_media(*args, **kwargs),
     verify_media=lambda *args, **kwargs: verify_media(*args, **kwargs),
+    want_title=lambda *args, **kwargs: want_title(*args, **kwargs),
     ytdlp_audio=lambda *args, **kwargs: ytdlp_audio(*args, **kwargs),
     ytdlp_download=lambda *args, **kwargs: ytdlp_download(*args, **kwargs),
     ytdlp_playlist_entries=lambda *args, **kwargs: ytdlp_playlist_entries(*args, **kwargs),

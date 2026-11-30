@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from sdp.engines import CobaltEngine, EngineRegistry, EngineRequest, TikwmEngine, YtdlpEngine
+from sdp.engines import CobaltEngine, DouyinShareEngine, EngineRegistry, EngineRequest, TikwmEngine, YtdlpEngine
 from sdp.access import AccessPolicy
 
 
@@ -47,6 +47,23 @@ async def test_delivery_errors_propagate_without_fallback_inside_adapter():
     with pytest.raises(TimeoutError):
         await TikwmEngine(send).run(EngineRequest(None, None, "url"))
     send.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_douyin_share_adapter_policy_and_error_propagation():
+    video = AsyncMock(return_value="sent_silent")
+    engine = DouyinShareEngine(video)
+    audio_res = await engine.run(EngineRequest(None, None, "url", audio=True))
+    assert audio_res.status == "unavailable"
+    video.assert_not_awaited()
+
+    video_res = await engine.run(EngineRequest(None, None, "url", strict=False))
+    assert video_res.terminal and video_res.delivered
+    video.assert_awaited_once_with(None, None, "url", "url", allow_silent=True)
+
+    failing = DouyinShareEngine(AsyncMock(side_effect=TimeoutError()))
+    with pytest.raises(TimeoutError):
+        await failing.run(EngineRequest(None, None, "url"))
 
 
 @pytest.mark.asyncio

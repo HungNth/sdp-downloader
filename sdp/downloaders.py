@@ -12,6 +12,12 @@ from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import FSInputFile, InputMediaPhoto, InputMediaVideo
 from pathlib import Path
 from sdp.cookie_format import cookie_fingerprint
+from sdp.douyin_share import (
+    download_step_sync,
+    extract_video_id,
+    fetch_share_info_sync,
+    load_douyin_cookies,
+)
 from sdp.media_metadata import photos_from_dump
 import aiohttp
 import asyncio
@@ -73,6 +79,7 @@ class Dependencies:
     url_is_safe: Callable[..., Any]
     validate_media: Callable[..., Any]
     verify_media: Callable[..., Any]
+    want_title: Callable[..., Any]
     ytdlp_audio: Callable[..., Any]
     ytdlp_download: Callable[..., Any]
     ytdlp_playlist_entries: Callable[..., Any]
@@ -1088,6 +1095,17 @@ class Downloaders:
     ):
         """Video via cache/yt-dlp. Returns a status string
         ('sent'/'sent_silent'/'toobig'/'fail'). Only valid videos are cached."""
+        return await self._with_video_cache(
+            bot,
+            message,
+            cache_url,
+            lambda: self.deps.try_ytdlp_send(
+                bot, message, dl_url, ladder, prefer_merge, allow_silent=allow_silent
+            ),
+        )
+
+    async def _with_video_cache(self, bot, message, cache_url, fetch):
+        """Serve cached video if present, otherwise run fetch() under inflight lock."""
 
         async def from_cache():
             c = self.deps.cache_get(cache_url, False)
@@ -1104,9 +1122,7 @@ class Downloaders:
             return None
 
         async def download():
-            status, sent = await self.deps.try_ytdlp_send(
-                bot, message, dl_url, ladder, prefer_merge, allow_silent=allow_silent
-            )
+            status, sent = await fetch()
             if status == "sent" and sent and sent.video:
                 self.deps.cache_set(cache_url, False, "video", sent.video.file_id)
             return status
@@ -1119,3 +1135,115 @@ class Downloaders:
         async with self.deps._inflight_lock(self.deps._ckey(cache_url, False)):
             hit = await from_cache()
             return hit or await download()
+
+    async def _download_douyin_media(self, url, dest):
+        cur_url = url
+        for _ in range(5):
+            if not await self.deps.url_is_safe(cur_url):
+                return "fail"
+            status, next_url = await asyncio.to_thread(
+                download_step_sync,
+                cur_url,
+                dest,
+                self.deps.get_MAX_FILE_SIZE(),
+                self.deps.get_PROXY(),
+            )
+            if status == "redirect" and next_url:
+                cur_url = next_url
+                continue
+            return status
+        return "fail"
+
+    async def try_douyin_share_send(self, bot, message, dl_url, allow_silent=True):
+        """Fetch Douyin mobile share page media with cookies and deliver verified video."""
+        video_id = extract_video_id(dl_url)
+        if video_id is None or not load_douyin_cookies(self.deps.get_COOKIES_FILE()):
+            return ("unavailable", None)
+        info = await asyncio.to_thread(
+            fetch_share_info_sync,
+            video_id,
+            self.deps.get_COOKIES_FILE(),
+            self.deps.get_PROXY(),
+        )
+        if not info:
+            self.deps.get_logger().warning("douyin_share: no playable video for %s", dl_url)
+            return ("fail", None)
+        if info.get("title") and self.deps.get__TITLE().get() is None and self.deps.want_title(message):
+            self.deps.get__TITLE().set(info["title"])
+
+        video = None
+        best_effort = None
+        pending = None
+        saw_toobig = False
+        try:
+            for media_url in info["video_urls"]:
+                pending = Path(self.deps.get_WORK_DIR()) / (
+                    "douyin_%s_%s.mp4" % (video_id, uuid.uuid4().hex)
+                )
+                async with self.deps.get_download_semaphore():
+                    await self.deps.job_stage("downloading")
+                    dl_status = await self._download_douyin_media(media_url, pending)
+                if dl_status == "toobig":
+                    self.deps.cleanup(pending)
+                    saw_toobig = True
+                    continue
+                if dl_status != "ok":
+                    self.deps.cleanup(pending)
+                    continue
+                if pending.stat().st_size > self.deps.get_MAX_FILE_SIZE():
+                    self.deps.cleanup(pending)
+                    saw_toobig = True
+                    continue
+                code = await self.deps.validate_media(pending)
+                if code == "ok":
+                    video = pending
+                    pending = None
+                    sent = await self.deps.send_video_with_meta(message, video)
+                    self.deps.get_logger().info("Sent via douyin_share: %s", dl_url)
+                    return ("sent", sent)
+                if code == "no_audio":
+                    if best_effort is None:
+                        best_effort = pending
+                    else:
+                        self.deps.cleanup(pending)
+                    pending = None
+                    continue
+                self.deps.get_logger().warning(
+                    "douyin_share corrupt download, trying next candidate: %s", dl_url
+                )
+                self.deps.cleanup(pending)
+            if best_effort is not None and (not allow_silent):
+                self.deps.get__SOFT_REJECT().set(True)
+                return ("fail", None)
+            if best_effort is not None:
+                video = best_effort
+                best_effort = None
+                sent = await self.deps.send_video_with_meta(message, video)
+                self.deps.get_logger().info("Sent best-effort via douyin_share (no audio): %s", dl_url)
+                return ("sent_silent", sent)
+            if saw_toobig:
+                await self.deps.reply_notice(
+                    message,
+                    self.deps.t("too_big_video", mb=self.deps.get_MAX_FILE_SIZE() // 1024 // 1024),
+                    bot=bot,
+                )
+                return ("toobig", None)
+            return ("fail", None)
+        finally:
+            self.deps.cleanup(pending)
+            self.deps.keep_for_soundtrack(video)
+            self.deps.cleanup(video)
+            self.deps.cleanup(best_effort)
+
+    async def _douyin_share_with_cache(self, bot, message, cache_url, dl_url, allow_silent=True):
+        """Video via cache/douyin_share. Returns status string."""
+        if extract_video_id(dl_url) is None or not load_douyin_cookies(self.deps.get_COOKIES_FILE()):
+            return "unavailable"
+        return await self._with_video_cache(
+            bot,
+            message,
+            cache_url,
+            lambda: self.try_douyin_share_send(
+                bot, message, dl_url, allow_silent=allow_silent
+            ),
+        )
