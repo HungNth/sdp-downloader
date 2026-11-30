@@ -7,7 +7,8 @@ import time
 _COOKIE_AUTH = {
     "instagram": (("instagram.com",), ("sessionid",)),
     "facebook": (("facebook.com",), ("c_user", "xs")),
-    "tiktok": (("tiktok.com", "douyin.com"), ("sessionid", "sessionid_ss", "sid_tt")),
+    "tiktok": (("tiktok.com",), ("sessionid", "sessionid_ss", "sid_tt")),
+    "douyin": (("douyin.com",), ("sessionid", "sessionid_ss", "sid_tt", "s_v_web_id", "ttwid")),
     "youtube": (("youtube.com", "google.com"), ("SID", "HSID", "SSID", "SAPISID", "__Secure-3PSID")),
     "twitter": (("x.com", "twitter.com"), ("auth_token",)),
     "reddit": (("reddit.com",), ("reddit_session",)),
@@ -18,14 +19,14 @@ _COOKIE_KEYS = tuple(dict.fromkeys(key for _, keys in _COOKIE_AUTH.values() for 
 
 
 # TikTok's short-lived browser cookies can cause HTTP 403 on otherwise public
-# videos; remove them only on TikTok/Douyin, never from another service.
+# videos; remove them only on TikTok, never from Douyin or another service.
 _VOLATILE_COOKIES = frozenset((
     "msToken", "ttwid", "tt_chain_token",
     "odin_tt", "s_v_web_id", "tt_csrf_token",
 ))
 
 
-_VOLATILE_DOMAINS = ("tiktok", "douyin")
+_VOLATILE_DOMAINS = ("tiktok",)
 
 
 def strip_volatile_cookies(text):

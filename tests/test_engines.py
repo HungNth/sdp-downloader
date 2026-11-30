@@ -29,6 +29,8 @@ FAILURES = [
      "unreachable.", "err_private"),
     ("ERROR: [Instagram] Dcju: No video formats found!", "err_extractor"),
     ("ERROR: [TikTok] 76: Unexpected response from webpage request", "err_extractor"),
+    ("ERROR: [Douyin] 7713540647089840037: Fresh cookies (not necessarily logged in) are needed",
+     "err_private"),
     ("ERROR: unable to download webpage: HTTP Error 500", "err_download"),
 ]
 

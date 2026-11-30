@@ -15,7 +15,7 @@ _FAIL_PATTERNS = (
                      "log in to access", "you need to log in",
                      "content is unreachable",
                      "sign in to confirm", "requires authentication",
-                     "this account is private")),
+                     "this account is private", "fresh cookies")),
     # "available in your country" covers both the plain "not available in your
     # country" and yt-dlp's actual wording, "has not made this video available
     # in your country" — the negation sits far from the phrase.

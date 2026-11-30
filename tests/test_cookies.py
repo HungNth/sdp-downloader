@@ -67,10 +67,44 @@ class TestVolatileCookiesAreDropped(unittest.TestCase):
         self.assertEqual(dropped, 0, "another site's session got hurt")
         self.assertEqual(len(names_in(clean)), 2)
 
-    def test_douyin_counts_as_tiktok(self):
-        clean, dropped = BOT.strip_volatile_cookies(row(".douyin.com", "msToken"))
-        self.assertEqual(dropped, 1)
-        self.assertEqual(names_in(clean), [])
+    def test_douyin_volatile_cookies_are_preserved(self):
+        douyin_rows = "\n".join([
+            row(".douyin.com", "msToken"),
+            row(".douyin.com", "ttwid"),
+            row(".douyin.com", "s_v_web_id"),
+            row(".douyin.com", "odin_tt"),
+            row(".douyin.com", "tt_csrf_token"),
+            row(".douyin.com", "tt_chain_token"),
+        ])
+        clean, dropped = BOT.strip_volatile_cookies(douyin_rows)
+        self.assertEqual(dropped, 0)
+        self.assertEqual(
+            names_in(clean),
+            ["msToken", "ttwid", "s_v_web_id", "odin_tt", "tt_csrf_token", "tt_chain_token"],
+        )
+
+    def test_douyin_accepts_guest_and_logged_in_cookies(self):
+        guest = "\n".join([
+            "# Netscape HTTP Cookie File",
+            row(".douyin.com", "s_v_web_id", "verify_guest"),
+            row(".douyin.com", "ttwid", "guest_ttwid"),
+        ]) + "\n"
+        ok, info = BOT.parse_cookies_txt(guest)
+        self.assertTrue(ok)
+        self.assertIn("douyin", info["services"])
+        self.assertIn("s_v_web_id", info["services"]["douyin"]["keys"])
+        self.assertIn("ttwid", info["services"]["douyin"]["keys"])
+
+        logged_in = "# Netscape HTTP Cookie File\n" + row(".douyin.com", "sessionid", "sess") + "\n"
+        ok_li, info_li = BOT.parse_cookies_txt(logged_in)
+        self.assertTrue(ok_li)
+        self.assertIn("douyin", info_li["services"])
+        self.assertIn("sessionid", info_li["services"]["douyin"]["keys"])
+
+        tiktok_guest = "# Netscape HTTP Cookie File\n" + row(".tiktok.com", "s_v_web_id", "v") + "\n"
+        ok_tk, info_tk = BOT.parse_cookies_txt(tiktok_guest)
+        self.assertFalse(ok_tk)
+        self.assertEqual(info_tk["reason"], "no_auth")
 
 
 class TestFileStaysValid(unittest.TestCase):

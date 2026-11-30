@@ -42,7 +42,7 @@ from contextlib import asynccontextmanager
 from http.cookiejar import LoadError, MozillaCookieJar
 from importlib.metadata import PackageNotFoundError, version as pkg_version
 from pathlib import Path
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import parse_qs, parse_qsl, urlsplit
 from urllib.request import Request
 
 import aiohttp
@@ -337,7 +337,11 @@ SERVICES = {
                          r"youtu\.be/[^\s]*"]},
     "tiktok": {"label": "TikTok", "default": True, "tier": "basic", "carousel": True,
                "engines": ("ytdlp", "cobalt"),
-               "pats": [r"(?:www\.|vm\.|vt\.|m\.)?(?:tiktok\.com|douyin\.com)/[^\s]*"]},
+               "pats": [r"(?:www\.|vm\.|vt\.|m\.)?tiktok\.com/[^\s]*"]},
+    "douyin": {"label": "Douyin", "default": False, "tier": "basic",
+               "engines": ("ytdlp",),
+               "pats": [r"(?:www\.|v\.|m\.)?douyin\.com/[^\s]*",
+                        r"(?:www\.|m\.)?iesdouyin\.com/[^\s]*"]},
     "instagram": {"label": "Instagram", "default": True, "tier": "basic", "strip": True,
                   "engines": ("cobalt", "ytdlp"),
                   "pats": [r"(?:www\.|m\.)?(?:instagram\.com|instagr\.am)/[^\s]*"]},
@@ -2018,6 +2022,32 @@ def _is_instagram_story(url):
         return False
 
 
+_DOUYIN_VIDEO_RE = re.compile(r"/(?:share/)?video/(\d+)(?:/|$)")
+
+
+def _canonical_douyin_url(url):
+    """Return canonical https://www.douyin.com/video/<id> when extractable, else None."""
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return None
+    host = (parts.hostname or "").lower()
+    if not (
+        host == "douyin.com"
+        or host.endswith(".douyin.com")
+        or host == "iesdouyin.com"
+        or host.endswith(".iesdouyin.com")
+    ):
+        return None
+    m = _DOUYIN_VIDEO_RE.search(parts.path or "")
+    if m:
+        return f"https://www.douyin.com/video/{m.group(1)}"
+    modal_ids = parse_qs(parts.query).get("modal_id")
+    if modal_ids and modal_ids[0].isdigit():
+        return f"https://www.douyin.com/video/{modal_ids[0]}"
+    return None
+
+
 def instagram_session_ready():
     """Check local session presence/expiry, not whether Instagram accepts it.
 
@@ -2472,21 +2502,32 @@ async def _execute_job(bot, message, url, is_private, want_audio, via, trim,
     return status, source
 
 
-def engine_registry():
+def engine_registry(plat=None):
     async def secondary(bot, message, url, strict=False):
         return await handle_cobalt(bot, message, url, COBALT_FALLBACK_URL, strict=strict)
+    allow_secondary = bool(COBALT_FALLBACK_URL) and plat != "douyin"
     return EngineRegistry([
         YtdlpEngine(_video_with_cache, try_ytdlp_audio, try_ytdlp_send),
         CobaltEngine(handle_cobalt, cobalt_on),
         TikwmEngine(handle_tikwm),
-        CobaltEngine(secondary, lambda: bool(COBALT_FALLBACK_URL), name="cobalt_secondary"),
+        CobaltEngine(secondary, lambda: allow_secondary, name="cobalt_secondary"),
     ])
 
 
 async def _do_process(bot, message, url, is_private, want_audio, plat, source):
-    registry = engine_registry()
+    registry = engine_registry(plat)
     if (_JOB.get() or {}).get("retained_from"):
         return await send_retained(message, _JOB.get()["retained_from"]), source
+    if plat == "douyin":
+        canon = _canonical_douyin_url(url)
+        if canon is None:
+            resolved = await resolve_redirect(url)
+            if resolved != url and not await url_is_safe(resolved):
+                await reply_notice(message, t("cant_link"), bot=bot)
+                return "fail", source
+            url = _canonical_douyin_url(resolved) or resolved
+        else:
+            url = canon
     story = _is_instagram_story(url)
     if story and not await asyncio.to_thread(instagram_session_ready):
         _FAIL_REASON.set("err_private")

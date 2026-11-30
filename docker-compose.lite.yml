@@ -47,6 +47,7 @@ services:
       ENABLE_INSTAGRAM: ${ENABLE_INSTAGRAM:-1}
       ENABLE_YOUTUBE: ${ENABLE_YOUTUBE:-1}
       ENABLE_FACEBOOK: ${ENABLE_FACEBOOK:-0}
+      ENABLE_DOUYIN: ${ENABLE_DOUYIN:-0}
       # Also send the video's audio track as a separate file.
       # Окремим файлом надсилати ще й звукову доріжку відео.
       AUDIO_TOO: ${AUDIO_TOO:-0}
