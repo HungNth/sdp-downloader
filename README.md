@@ -101,6 +101,23 @@ docker compose up -d
 The Mini App and the 2 GB limit are enabled through profiles — see
 [below](#large-files-up-to-2-gb).
 
+### From source (this repo)
+
+Clone this repository, copy `.env.example` to `.env`, and configure your settings:
+
+```bash
+git clone https://github.com/HungNth/sdp-downloader.git
+cd sdp-downloader
+cp .env.example .env
+# edit .env: set BOT_TOKEN and optional settings such as GROUP_NOTICE_DELETE_SEC=30 (0 = off)
+```
+
+`docker-compose.override.yml` is already included in this repo to build from your local checkout (edit it if you want to customize overrides). Build and start the stack:
+
+```bash
+docker compose build && docker compose up -d
+```
+
 ### Portainer
 
 **Stacks → Add stack → Repository**, compose path `docker-compose.yml`

@@ -144,7 +144,7 @@ class TestRepoIsClean(unittest.TestCase):
         "tsconfig.json",  # TypeScript settings for the React Mini App
         "pyproject.toml", "uv.lock", ".pre-commit-config.yaml",
         "requirements.lock",
-        "docker-compose.yml", "docker-compose.lite.yml",
+        "docker-compose.yml", "docker-compose.lite.yml", "docker-compose.override.yml",
         ".env.example", ".env.lite.example", ".gitignore", ".dockerignore",
         "LICENSE", "README.md", "README.uk.md",
         "ARCHITECTURE.md", "ARCHITECTURE.uk.md",

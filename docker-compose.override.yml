@@ -1,0 +1,32 @@
+services:
+  video-bot:
+    image: sdp-downloader:local
+    build: .
+    pull_policy: never
+    labels:
+      autoheal: "true"
+
+    environment:
+      BOT_LANG: ${BOT_LANG:-en}
+
+      ENABLE_TWITTER: ${ENABLE_TWITTER:-1}
+      ENABLE_REDDIT: ${ENABLE_REDDIT:-1}
+      ENABLE_PINTEREST: ${ENABLE_PINTEREST:-1}
+      ENABLE_TUMBLR: ${ENABLE_TUMBLR:-1}
+      ENABLE_SNAPCHAT: ${ENABLE_SNAPCHAT:-1}
+      ENABLE_BLUESKY: ${ENABLE_BLUESKY:-1}
+
+      ENABLE_VIMEO: ${ENABLE_VIMEO:-1}
+      ENABLE_DAILYMOTION: ${ENABLE_DAILYMOTION:-1}
+      ENABLE_BILIBILI: ${ENABLE_BILIBILI:-1}
+      ENABLE_TWITCH: ${ENABLE_TWITCH:-1}
+
+      ENABLE_SOUNDCLOUD: ${ENABLE_SOUNDCLOUD:-1}
+      ENABLE_SPOTIFY: ${ENABLE_SPOTIFY:-1}
+      ENABLE_DEEZER: ${ENABLE_DEEZER:-1}
+
+      ENABLE_ALLIN: ${ENABLE_ALLIN:-1}
+
+  autoheal:
+    environment:
+      AUTOHEAL_CONTAINER_LABEL: autoheal
