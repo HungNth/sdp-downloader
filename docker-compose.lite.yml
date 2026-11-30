@@ -50,9 +50,12 @@ services:
       # Also send the video's audio track as a separate file.
       # Окремим файлом надсилати ще й звукову доріжку відео.
       AUDIO_TOO: ${AUDIO_TOO:-0}
-      # Post title as a caption: off | private | all.
+      # Post title as a a caption: off | private | all.
       # Підпис із назвою поста: off | private | all.
       TITLES_MODE: ${TITLES_MODE:-off}
+      # Auto-delete bot Download Notices in groups after N seconds (0 = never).
+      # Автовидалення сповіщень бота про завантаження в групах через N секунд (0 = ніколи).
+      GROUP_NOTICE_DELETE_SEC: ${GROUP_NOTICE_DELETE_SEC:-30}
       # Quality cap. Above 720 makes little sense: the limit here is 50 MB.
       # Стеля якості. Вище 720 сенсу мало: ліміт Telegram тут 50 МБ.
       MAX_HEIGHT: ${MAX_HEIGHT:-720}

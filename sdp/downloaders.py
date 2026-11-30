@@ -61,6 +61,7 @@ class Dependencies:
     note_failure: Callable[..., Any]
     probe_tags: Callable[..., Any]
     probe_video: Callable[..., Any]
+    reply_notice: Callable[..., Any]
     send_album_files: Callable[..., Any]
     send_media: Callable[..., Any]
     send_video_with_meta: Callable[..., Any]
@@ -737,10 +738,12 @@ class Downloaders:
                     _vmeta[id(media[-1])] = vkw
             if not media:
                 if skipped_big:
-                    await message.reply(
+                    await self.deps.reply_notice(
+                        message,
                         self.deps.t(
                             "too_big_media", mb=self.deps.get_MAX_FILE_SIZE() // 1024 // 1024
-                        )
+                        ),
+                        bot=bot,
                     )
                     return True
                 return False
@@ -1022,8 +1025,10 @@ class Downloaders:
                 self.deps.get_logger().info("Sent best-effort (no audio) %s", dl_url)
                 return ("sent_silent", sent)
             if saw_toobig:
-                await message.reply(
-                    self.deps.t("too_big_video", mb=self.deps.get_MAX_FILE_SIZE() // 1024 // 1024)
+                await self.deps.reply_notice(
+                    message,
+                    self.deps.t("too_big_video", mb=self.deps.get_MAX_FILE_SIZE() // 1024 // 1024),
+                    bot=bot,
                 )
                 return ("toobig", None)
             return ("fail", None)
@@ -1045,8 +1050,10 @@ class Downloaders:
                 if error:
                     return ("fail", None)
             if audio_path.stat().st_size > self.deps.get_MAX_FILE_SIZE():
-                await message.reply(
-                    self.deps.t("too_big_audio", mb=self.deps.get_MAX_FILE_SIZE() // 1024 // 1024)
+                await self.deps.reply_notice(
+                    message,
+                    self.deps.t("too_big_audio", mb=self.deps.get_MAX_FILE_SIZE() // 1024 // 1024),
+                    bot=bot,
                 )
                 return ("toobig", None)
             title, artist = await self.deps.probe_tags(audio_path)

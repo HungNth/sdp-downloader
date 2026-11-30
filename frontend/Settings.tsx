@@ -175,6 +175,7 @@ function SettingsForm({
     "long_min_height",
     "playlist_max",
     "long_job_notify",
+    "group_notice_delete_sec",
   ];
   return (
     <form

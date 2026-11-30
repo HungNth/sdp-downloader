@@ -71,7 +71,8 @@ class TestStoryRouting(unittest.IsolatedAsyncioTestCase):
         with patch.object(self.bot, "ytdlp_download", new_callable=AsyncMock) as download:
             self.assertEqual(await self.route(), ("fail", "instagram"))
         download.assert_not_awaited()
-        self.message.reply.assert_awaited_once_with(self.bot.t("story_session"))
+        self.message.reply.assert_awaited_once_with(
+            self.bot.t("story_session"), disable_notification=True)
 
     async def test_successful_story_uses_ytdlp_even_when_cobalt_is_preferred(self):
         self.bot._settings["engine_pref"] = "cobalt"
@@ -103,7 +104,8 @@ class TestStoryRouting(unittest.IsolatedAsyncioTestCase):
         cobalt.assert_not_awaited()
         photos.assert_not_awaited()
         breaker.assert_not_called()
-        self.message.reply.assert_awaited_once_with(self.bot.t("story_access"))
+        self.message.reply.assert_awaited_once_with(
+            self.bot.t("story_access"), disable_notification=True)
 
     async def test_audio_access_denied_has_story_specific_reply(self):
         async def denied(*args, **kwargs):
@@ -114,7 +116,8 @@ class TestStoryRouting(unittest.IsolatedAsyncioTestCase):
               patch.object(self.bot, "ChatActionSender"),
               patch.object(self.bot, "try_ytdlp_audio", side_effect=denied)):
             self.assertEqual(await self.route(audio=True), ("fail", "instagram"))
-        self.message.reply.assert_awaited_once_with(self.bot.t("story_access"))
+        self.message.reply.assert_awaited_once_with(
+            self.bot.t("story_access"), disable_notification=True)
 
     async def test_non_access_failure_still_tries_lower_quality(self):
         with patch.object(self.bot, "ytdlp_download", new_callable=AsyncMock,

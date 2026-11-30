@@ -32,6 +32,7 @@ class Dependencies:
     fetch_telegram_file: Callable[..., Any]
     handle_restore: Callable[..., Any]
     process_url: Callable[..., Any]
+    reply_notice: Callable[..., Any]
     resolve_access: Callable[..., Any]
     restore_backup: Callable[..., Any]
     send_backup: Callable[..., Any]
@@ -318,7 +319,7 @@ class TelegramHandlers:
         )
         if level == "none":
             if self.deps.setting("notify_no_access", "0") == "1":
-                await message.reply(self.deps.t("no_access"))
+                await self.deps.reply_notice(message, self.deps.t("no_access"), bot=bot)
             return
         is_extended = level in ("extended", "admin")
         text_audio = self.deps._wants_audio(text) and (not self.deps.get_LITE())

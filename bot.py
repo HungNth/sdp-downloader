@@ -246,6 +246,8 @@ JOB_RETRIES = int(os.getenv("JOB_RETRIES", "1"))
 JOB_RETRY_DELAY = float(os.getenv("JOB_RETRY_DELAY", "5"))
 # Notify when a download took longer than this (seconds). 0 = never.
 LONG_JOB_NOTIFY = int(os.getenv("LONG_JOB_NOTIFY", "60"))
+# Auto-delete Download Notices in groups/supergroups after N seconds. 0 = off.
+GROUP_NOTICE_DELETE_SEC = int(os.getenv("GROUP_NOTICE_DELETE_SEC", "30"))
 MAX_HEIGHT = int(os.getenv("MAX_HEIGHT", "720"))
 # Lives on the botdata volume by default, so an upload survives redeploys.
 COOKIES_FILE = os.getenv("COOKIES_FILE", "/data/cookies.txt").strip()
@@ -594,14 +596,47 @@ _chat_send_lock = {}     # chat_id -> asyncio.Lock
 # тож задачу, яку більше ніхто не тримає, збирач сміття може прибрати просто
 # посеред роботи, і вона мовчки зникне — без жодної помилки.
 _background = set()
+_notice_delete_tasks = set()
 
 
-def spawn(coro):
+def spawn(coro, bucket=_background):
     """Start a background task and keep a strong reference until it finishes."""
     task = asyncio.create_task(coro)
-    _background.add(task)
-    task.add_done_callback(_background.discard)
+    bucket.add(task)
+    task.add_done_callback(bucket.discard)
     return task
+
+
+async def reply_notice(message, text, bot=None):
+    """Send a silent Download Notice and auto-delete it in groups after the configured delay."""
+    sent = await message.reply(text, disable_notification=True)
+    chat = getattr(message, "chat", None)
+    chat_type = getattr(chat, "type", None)
+    delay = tunable("group_notice_delete_sec")
+    if (
+        sent is not None
+        and chat_type in (ChatType.GROUP, ChatType.SUPERGROUP)
+        and delay > 0
+    ):
+        sent_chat = getattr(sent, "chat", None) or chat
+        chat_id = getattr(sent_chat, "id", None)
+        msg_id = getattr(sent, "message_id", None)
+        bot_ref = bot or getattr(sent, "bot", None) or getattr(message, "bot", None)
+        if chat_id is not None and msg_id is not None and bot_ref is not None:
+            async def _delete_later():
+                try:
+                    await asyncio.sleep(delay)
+                    await bot_ref.delete_message(chat_id, msg_id)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:  # noqa: BLE001
+                    logger.debug(
+                        "Could not auto-delete Download Notice %s in chat %s: %s",
+                        msg_id, chat_id, exc,
+                    )
+
+            spawn(_delete_later(), bucket=_notice_delete_tasks)
+    return sent
 
 
 def _user_gate(user_id):
@@ -1816,7 +1851,8 @@ TUNABLES = {
     "long_max_height":   (lambda: LONG_MAX_HEIGHT, int, 360, 4320),
     "long_min_height":   (lambda: LONG_MIN_HEIGHT, int, 144, 4320),
     "playlist_max":      (lambda: PLAYLIST_MAX, int, 1, 100),
-    "long_job_notify":   (lambda: LONG_JOB_NOTIFY, int, 0, 600),
+    "long_job_notify":         (lambda: LONG_JOB_NOTIFY, int, 0, 600),
+    "group_notice_delete_sec": (lambda: GROUP_NOTICE_DELETE_SEC, int, 0, 3600),
     # load
     "max_concurrent":    (lambda: MAX_CONCURRENT_DOWNLOADS, int, 1, 32),
     "frag_concurrency":  (lambda: CONCURRENT_FRAGMENTS, int, 1, 16),
@@ -2305,7 +2341,7 @@ async def _video_with_cache(bot, message, cache_url, dl_url, ladder, prefer_merg
 async def process_url(bot, message, url, is_private, want_audio, via="chat", trim=None,
                       quality=None, abr=None, job=None):
     if _restoring:
-        await message.reply(t("queue_full"))
+        await reply_notice(message, t("queue_full"), bot=bot)
         return "fail", _source_label(url, _platform(url), want_audio)
     if job is None:
         uid = getattr(getattr(message, "from_user", None), "id", message.chat.id)
@@ -2313,7 +2349,7 @@ async def process_url(bot, message, url, is_private, want_audio, via="chat", tri
                   if j["status"] not in {"done", "error", "cancelled", "interrupted", "toobig"}]
         if (len(active) >= RUNTIME.queue_limit or
                 sum(j["user_id"] == uid for j in active) >= RUNTIME.user_queue_limit):
-            await message.reply(t("queue_full"))
+            await reply_notice(message, t("queue_full"), bot=bot)
             return "fail", _source_label(url, _platform(url), want_audio)
         job = _new_job(message, _source_label(url, _platform(url), want_audio),
                        "audio" if want_audio else "video")
@@ -2352,19 +2388,19 @@ async def _execute_job(bot, message, url, is_private, want_audio, via, trim,
     status = "fail"
     if not await url_is_safe(url):
         _finish_job(job, "error")
-        await message.reply(t("cant_link"))
+        await reply_notice(message, t("cant_link"), bot=bot)
         return "fail", source
     free = free_space()
     if free is not None and free < MIN_FREE_SPACE:
         logger.warning("Only %d MB left in %s — refusing to start",
                        free // 1024 // 1024, WORK_DIR)
         _finish_job(job, "error")
-        await message.reply(t("no_space"))
+        await reply_notice(message, t("no_space"), bot=bot)
         return "fail", source
     try:
         async with _user_gate(uid):
             if not reserve_job_disk(job):
-                await message.reply(t("no_space"))
+                await reply_notice(message, t("no_space"), bot=bot)
                 return "fail", source
             job_retries = tunable("job_retries")
             for attempt in range(job_retries + 1):
@@ -2392,7 +2428,7 @@ async def _execute_job(bot, message, url, is_private, want_audio, via, trim,
                     logger.warning("Job deadline of %ds reached: %s",
                                    job_deadline(url), url)
                     status = "error"
-                    await message.reply(t("err_timeout"))
+                    await reply_notice(message, t("err_timeout"), bot=bot)
                     break
                 except TelegramRetryAfter:
                     raise            # already handled by the middleware
@@ -2417,7 +2453,7 @@ async def _execute_job(bot, message, url, is_private, want_audio, via, trim,
         logger.exception("Error processing %s", url)
         status = "error"
         try:
-            await message.reply(t("proc_error"))
+            await reply_notice(message, t("proc_error"), bot=bot)
         except Exception:  # noqa: BLE001
             pass
     finally:
@@ -2429,7 +2465,7 @@ async def _execute_job(bot, message, url, is_private, want_audio, via, trim,
         if (status in ("sent", "sent_silent") and _notify_after > 0
                 and took >= _notify_after):
             try:
-                await message.reply(t("done_long", s=int(took)))
+                await reply_notice(message, t("done_long", s=int(took)), bot=bot)
             except Exception:  # noqa: BLE001
                 pass
         await record_event(message, url, plat, source, status, via)
@@ -2454,14 +2490,14 @@ async def _do_process(bot, message, url, is_private, want_audio, plat, source):
     story = _is_instagram_story(url)
     if story and not await asyncio.to_thread(instagram_session_ready):
         _FAIL_REASON.set("err_private")
-        await message.reply(t("story_session"))
+        await reply_notice(message, t("story_session"), bot=bot)
         return "fail", source
     if SERVICES.get(plat, {}).get("audio"):
         want_audio = True
     if SERVICES.get(plat, {}).get("resolve"):
         query = await resolve_track_title(url)
         if not query:
-            await message.reply(t("cant_link"))
+            await reply_notice(message, t("cant_link"), bot=bot)
             return "fail", source
         url = "ytsearch1:" + query          # download the match from YouTube
         want_audio = True
@@ -2484,8 +2520,12 @@ async def _do_process(bot, message, url, is_private, want_audio, plat, source):
             if status == "sent" and sent and sent.audio:
                 cache_set(url, True, "audio", sent.audio.file_id)
             elif status == "fail":
-                await message.reply(t("story_access") if story and _FAIL_REASON.get() == "err_private"
-                                    else t("cant_audio"))
+                await reply_notice(
+                    message,
+                    t("story_access") if story and _FAIL_REASON.get() == "err_private"
+                    else t("cant_audio"),
+                    bot=bot,
+                )
             return status, source
 
     # --- Video mode ---
@@ -2525,7 +2565,7 @@ async def _do_process(bot, message, url, is_private, want_audio, plat, source):
                 st = result.status
                 if st in ("sent", "sent_silent", "toobig"):
                     return st, source
-                await message.reply(t("cant_carousel"))
+                await reply_notice(message, t("cant_carousel"), bot=bot)
                 return "fail", source
             dl_url = canon
 
@@ -2553,8 +2593,12 @@ async def _do_process(bot, message, url, is_private, want_audio, plat, source):
             if st in ("sent", "sent_silent"):
                 await _maybe_soundtrack()
             elif st == "fail":
-                await message.reply(t("story_access") if _FAIL_REASON.get() == "err_private"
-                                    else t(_FAIL_REASON.get() or "cant_video"))
+                await reply_notice(
+                    message,
+                    t("story_access") if _FAIL_REASON.get() == "err_private"
+                    else t(_FAIL_REASON.get() or "cant_video"),
+                    bot=bot,
+                )
             return st, source
 
         # Pass 1 - strict: every engine must return a complete video (with audio,
@@ -2592,7 +2636,7 @@ async def _do_process(bot, message, url, is_private, want_audio, plat, source):
                     engine_result(plat, eng, False)
         reason = _FAIL_REASON.get() or (_JOB.get() or {}).get("failure_reason")
         if reason in {"err_private", "err_age", "err_geo", "err_gone", "no_space", "err_rate"}:
-            await message.reply(t(reason))
+            await reply_notice(message, t(reason), bot=bot)
             return "fail", source
         if (await registry.run("cobalt_secondary", EngineRequest(bot, message, dl_url, strict=False))).delivered:
             logger.info("Sent via secondary Cobalt: %s", dl_url)
@@ -2615,7 +2659,7 @@ async def _do_process(bot, message, url, is_private, want_audio, plat, source):
                 return "sent", "%s_photos" % plat
         # Say what actually went wrong, if any engine told us.
         # Сказати, що саме сталося, якщо хоч один рушій це повідомив.
-        await message.reply(t(_FAIL_REASON.get() or "cant_video"))
+        await reply_notice(message, t(_FAIL_REASON.get() or "cant_video"), bot=bot)
         return "fail", source
 
 
@@ -3418,6 +3462,11 @@ async def shutdown(bot):
         await dp.stop_polling()
     except Exception:  # noqa: BLE001
         pass
+    notice_tasks = [t for t in list(_notice_delete_tasks) if not t.done()]
+    for task in notice_tasks:
+        task.cancel()
+    if notice_tasks:
+        await asyncio.gather(*notice_tasks, return_exceptions=True)
     jobs = [t for t in _background if not t.done()]
     if jobs:
         done, pending = await asyncio.wait(jobs, timeout=SHUTDOWN_GRACE)
@@ -3568,6 +3617,7 @@ _downloaders = downloaders.Downloaders(downloaders.Dependencies(
     note_failure=lambda *args, **kwargs: note_failure(*args, **kwargs),
     probe_tags=lambda *args, **kwargs: probe_tags(*args, **kwargs),
     probe_video=lambda *args, **kwargs: probe_video(*args, **kwargs),
+    reply_notice=lambda *args, **kwargs: reply_notice(*args, **kwargs),
     send_album_files=lambda *args, **kwargs: send_album_files(*args, **kwargs),
     send_media=lambda *args, **kwargs: send_media(*args, **kwargs),
     send_video_with_meta=lambda *args, **kwargs: send_video_with_meta(*args, **kwargs),
@@ -3695,6 +3745,7 @@ _telegram_handlers = telegram_handlers.TelegramHandlers(telegram_handlers.Depend
     fetch_telegram_file=lambda *args, **kwargs: fetch_telegram_file(*args, **kwargs),
     handle_restore=lambda *args, **kwargs: handle_restore(*args, **kwargs),
     process_url=lambda *args, **kwargs: process_url(*args, **kwargs),
+    reply_notice=lambda *args, **kwargs: reply_notice(*args, **kwargs),
     resolve_access=lambda *args, **kwargs: resolve_access(*args, **kwargs),
     restore_backup=lambda *args, **kwargs: restore_backup(*args, **kwargs),
     send_backup=lambda *args, **kwargs: send_backup(*args, **kwargs),

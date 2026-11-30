@@ -31,6 +31,13 @@ export const numberFields = [
     step: 1,
   },
   {
+    key: "group_notice_delete_sec",
+    label: "tl_group_notice_delete_sec",
+    min: 0,
+    max: 3600,
+    step: 1,
+  },
+  {
     key: "cookies_warn_days",
     label: "ck_warn_label",
     min: 0,
