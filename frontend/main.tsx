@@ -74,7 +74,8 @@ function Shell({
       ),
   });
   const active = progress.data?.jobs.filter((j) => !terminal(j.status)) || [];
-  const admin = !progress.isError && progress.data?.admin === true;
+  const authorized = !progress.isError && progress.data !== undefined;
+  const admin = authorized && progress.data?.admin === true;
   function navigate(next: Tab) {
     offsets.current[tab] = window.scrollY;
     setTab(next);
@@ -253,7 +254,7 @@ function Shell({
             }}
             transition={{ duration: reduced ? 0 : 0.2 }}
           >
-            {t === "home" && <Home jobs={progress.isError ? [] : progress.data?.jobs || []} canPreview={admin} />}
+            {t === "home" && <Home jobs={progress.isError ? [] : progress.data?.jobs || []} canPreview={authorized} />}
             {t === "history" && <History visible={tab === "history"} />}
             {t === "settings" && (
               <>
