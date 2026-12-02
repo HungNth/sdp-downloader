@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import Any, Callable
 from aiohttp import web
 from pathlib import Path
-from sdp.access import norm_ident
+from sdp.access import parse_access_ident
 from sdp.models import DownloadRequest
 from sdp.web_auth import ChatTarget
 import aiosqlite
@@ -29,7 +29,7 @@ class Dependencies:
     _source_label: Callable[..., Any]
     _with_auth: Callable[..., Any]
     access_add_sync: Callable[..., Any]
-    access_list_sync: Callable[..., Any]
+    access_entries_sync: Callable[..., Any]
     access_remove_sync: Callable[..., Any]
     audio_too_enabled: Callable[..., Any]
     cache_clear: Callable[..., Any]
@@ -46,6 +46,7 @@ class Dependencies:
     extract_urls: Callable[..., Any]
     fetch_telegram_file: Callable[..., Any]
     flag: Callable[..., Any]
+    is_env_allowed: Callable[..., Any]
     job_history: Callable[..., Any]
     process_url: Callable[..., Any]
     resolve_access: Callable[..., Any]
@@ -246,14 +247,14 @@ class HttpRoutes:
             )
             if not user or not user.get("id"):
                 return web.json_response({"ok": False, "error": "forbidden"}, status=403)
-            job = self.deps.get__progress().get(request.match_info["job_id"])
             uid = int(user["id"])
+            if self.deps.resolve_access(uid, user.get("username"), uid, False) == "none":
+                return web.json_response({"ok": False, "error": "forbidden"}, status=403)
+            job = self.deps.get__progress().get(request.match_info["job_id"])
             if not job or not (
                 _is_admin_user(user) or (job["user_id"] == uid and job["chat_id"] == uid)
             ):
                 return web.json_response({"ok": False, "error": "not_found"}, status=404)
-            if self.deps.resolve_access(uid, user.get("username"), uid, False) == "none":
-                return web.json_response({"ok": False, "error": "forbidden"}, status=403)
             task = self.deps.get__job_tasks().get(job["id"])
             if task is None or task.done():
                 return web.json_response({"ok": False, "error": "not_running"}, status=409)
@@ -469,6 +470,9 @@ class HttpRoutes:
             )
             if not user or not user.get("id"):
                 return web.json_response({"ok": False, "error": "auth_failed"}, status=403)
+            uid = int(user["id"])
+            if self.deps.resolve_access(uid, user.get("username"), uid, False) == "none":
+                return web.json_response({"ok": False, "error": "no_access"}, status=403)
             return web.json_response({"ok": True, "lang": self.deps.cur_lang()})
 
         async def api_preview(request):
@@ -478,8 +482,9 @@ class HttpRoutes:
             )
             if not user or not user.get("id"):
                 return web.json_response({"ok": False, "error": "auth_failed"}, status=403)
-            if not _is_admin_user(user):
-                return web.json_response({"ok": False, "error": "forbidden"}, status=403)
+            uid = int(user["id"])
+            if self.deps.resolve_access(uid, user.get("username"), uid, False) == "none":
+                return web.json_response({"ok": False, "error": "no_access"}, status=403)
             raw = request.query.get("url", "")
             urls = self.deps.extract_urls(raw)
             if not urls:
@@ -598,12 +603,12 @@ class HttpRoutes:
             )
             if not user or not user.get("id"):
                 return web.Response(status=403)
-            fid = request.query.get("id", "")
-            if not fid:
-                return web.Response(status=404)
             uid = int(user["id"])
             if self.deps.resolve_access(uid, user.get("username"), uid, False) == "none":
                 return web.Response(status=403)
+            fid = request.query.get("id", "")
+            if not fid:
+                return web.Response(status=404)
             if not _is_admin_user(user):
                 owned = await asyncio.to_thread(
                     self.deps._db_query,
@@ -640,19 +645,28 @@ class HttpRoutes:
                     body = await request.json()
                 except Exception:
                     body = {}
+                parsed = parse_access_ident(str(body.get("ident", "")))
+                req_kind = body.get("kind")
+                if parsed is None or (req_kind not in (None, "") and req_kind != parsed[0]):
+                    return web.json_response({"ok": False, "error": "bad_ident"}, status=400)
+                kind, ident = parsed
+                in_env = self.deps.is_env_allowed(kind, ident)
                 if body.get("action") == "remove":
-                    await asyncio.to_thread(
-                        self.deps.access_remove_sync, "chat", str(body.get("ident", ""))
-                    )
-                else:
-                    ident = norm_ident("chat", body.get("ident", ""))
-                    if ident:
-                        label = (body.get("label") or "").strip() or chat_label(ident)
-                        await asyncio.to_thread(
-                            self.deps.access_add_sync, "chat", ident, "full", label
+                    await asyncio.to_thread(self.deps.access_remove_sync, kind, ident)
+                    await asyncio.to_thread(self.deps.settings_load_sync)
+                    if in_env:
+                        return web.json_response(
+                            {"ok": False, "error": "env_managed"}, status=409
                         )
-                await asyncio.to_thread(self.deps.settings_load_sync)
-            rows = await asyncio.to_thread(self.deps.access_list_sync)
+                elif not in_env:
+                    label = (body.get("label") or "").strip() or (
+                        chat_label(ident) if kind == "group" else ""
+                    )
+                    await asyncio.to_thread(
+                        self.deps.access_add_sync, kind, ident, "full", label
+                    )
+                    await asyncio.to_thread(self.deps.settings_load_sync)
+            rows = await asyncio.to_thread(self.deps.access_entries_sync)
             return web.json_response({"ok": True, "access": rows})
 
         async def _init_data_from_body(request):

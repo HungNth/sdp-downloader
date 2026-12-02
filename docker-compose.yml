@@ -30,6 +30,11 @@ services:
     environment:
       BOT_TOKEN: ${BOT_TOKEN}
       ADMIN_ID: ${ADMIN_ID:-0}
+      # Access Mode: 1 = restricted to ADMIN_ID and Allowlist, 0 = open to anyone.
+      # Режим доступу: 1 = лише для адміна й білого списку, 0 = відкрито для всіх.
+      WHITELIST: ${WHITELIST:-1}
+      ALLOWED_USERS: ${ALLOWED_USERS:-}
+      ALLOWED_GROUPS: ${ALLOWED_GROUPS:-}
       # How often to check for updates (libraries + repository), in minutes.
       # Раз на скільки хвилин перевіряти оновлення (бібліотеки + репозиторій).
       CHECK_INTERVAL_MINUTES: ${CHECK_INTERVAL_MINUTES:-15}

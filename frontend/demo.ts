@@ -132,7 +132,13 @@ export async function startDemo() {
             },
           ],
         },
-        "/api/access": { ok: true, access: [] },
+        "/api/access": {
+          ok: true,
+          access: [
+            { kind: "user", ident: "101", label: "Demo user", source: "env" },
+            { kind: "group", ident: "-100123", label: "Demo group", source: "db" },
+          ],
+        },
         "/api/stats": {
           ok: true,
           stats: {

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
-import { request } from "./api";
+import { ApiError, request } from "./api";
 import { numberFields } from "./settings-fields";
 import { useText, useTr } from "./ui";
 
@@ -38,7 +38,12 @@ const serviceSchema = z.object({
 });
 const accessSchema = z.object({
   access: z.array(
-    z.object({ ident: z.string(), label: z.string().nullable().optional() }),
+    z.object({
+      kind: z.enum(["user", "group"]).default("group"),
+      ident: z.string(),
+      label: z.string().nullable().optional(),
+      source: z.enum(["env", "db"]).default("db"),
+    }),
   ),
 });
 export function AdminSettings() {
@@ -370,22 +375,36 @@ function Access() {
       </form>
       <p className="hint">{tr("wl_note")}</p>
       {query.data?.access.map((a) => (
-        <div className="setting-row" key={a.ident}>
+        <div className="setting-row" key={`${a.kind}:${a.ident}`}>
           <span>
             {a.label || a.ident}
-            <small>{a.ident}</small>
+            <small>
+              {a.kind === "user" ? tr("user") : tr("group")} ·{" "}
+              {a.source === "env" ? tr("source_env") : tr("source_db")} · {a.ident}
+            </small>
           </span>
-          <button
-            disabled={save.isPending}
-            aria-label={tr("remove_chat") + " " + a.ident}
-            onClick={() => save.mutate({ ident: a.ident, action: "remove" })}
-          >
-            ×
-          </button>
+          {a.source !== "env" && (
+            <button
+              disabled={save.isPending}
+              aria-label={tr("remove_entry") + " " + a.ident}
+              onClick={() =>
+                save.mutate({ ident: a.ident, kind: a.kind, action: "remove" })
+              }
+            >
+              ×
+            </button>
+          )}
         </div>
       ))}
       {(save.isError || query.isError) && (
-        <p role="alert">{tr("no_contact")}</p>
+        <p role="alert">
+          {save.error instanceof ApiError && save.error.code === "bad_ident"
+            ? tr("wl_bad_ident")
+            : save.error instanceof ApiError &&
+                save.error.code === "env_managed"
+              ? tr("wl_env_managed")
+              : tr("no_contact")}
+        </p>
       )}
     </details>
   );

@@ -78,7 +78,14 @@ from sdp.web_auth import ChatTarget, verify_webapp_init_data as verify_init_data
 from sdp import downloaders
 from sdp import http_routes
 from sdp import telegram_handlers
-from sdp.access import AccessPolicy, norm_ident, boolean_setting, bounded_setting
+from sdp.access import (
+    AccessPolicy,
+    boolean_setting,
+    bounded_setting,
+    norm_ident,
+    parse_access_ident,
+    parse_env_ids,
+)
 from sdp.settings import SettingsRepository
 from sdp.database import Database
 from sdp.migrations import MIGRATIONS, EVENT_COLUMNS, migrate
@@ -150,11 +157,11 @@ ADMIN_ID = int(os.getenv("ADMIN_ID", "0") or 0)
 # LITE: drop the bot into a group and forget about it. No database, no cache,
 # no Mini App, no private chat — just short videos where they are posted.
 LITE = os.getenv("LITE", "0").strip().lower() in ("1", "true", "yes", "on")
-# LITE only: chats the bot may work in. Empty = any group it is added to.
-ALLOWED_CHATS = {
-    c.strip() for c in os.getenv("ALLOWED_CHATS", "").replace(";", ",").split(",")
-    if c.strip()
-}
+# Access Mode default (1 = restricted, 0 = open). Live toggles in SQLite override this.
+WHITELIST = boolean_setting(os.getenv("WHITELIST", "1") or "1")
+# Baseline Allowed Users (positive numeric IDs) and Allowed Groups (negative numeric IDs).
+ALLOWED_USERS, _BAD_ALLOWED_USERS = parse_env_ids(os.getenv("ALLOWED_USERS", ""), "user")
+ALLOWED_GROUPS, _BAD_ALLOWED_GROUPS = parse_env_ids(os.getenv("ALLOWED_GROUPS", ""), "group")
 # Defaults for the two behaviour switches that LITE cannot edit at runtime.
 AUDIO_TOO = os.getenv("AUDIO_TOO", "0").strip().lower() in ("1", "true", "yes", "on")
 TITLES_MODE = os.getenv("TITLES_MODE", "private").strip().lower()
@@ -749,6 +756,29 @@ T = {
         "start_group": "Кидай короткі відео (TikTok / Reels / Shorts) - завантажу.",
         "checking_versions": "Перевіряю версії…",
         "your_id": "Твій id: {id}",
+        "group_id": "ID групи: {chat_id}\nТвій ID: {user_id}",
+        "access_mode_restricted": "обмежений (білий список увімкнено)",
+        "access_mode_open": "відкритий (доступно всім)",
+        "access_status": "🔐 Режим доступу: {mode}\n\n{body}",
+        "access_users_hdr": "Дозволені користувачі:",
+        "access_groups_hdr": "Дозволені групи:",
+        "access_empty": "  (порожньо)",
+        "access_mode_set": "🔐 Режим доступу змінено на: {mode}",
+        "access_usage": "Використання: /access або /access on | /access off",
+        "allow_added_user": "✅ Дозволено користувача {ident}{label_part}",
+        "allow_added_group": "✅ Дозволено групу {ident}{label_part}",
+        "allow_already_env": "ℹ️ {ident} вже дозволено через .env{label_part}",
+        "allow_bad_ident": ("⚠️ Потрібен числовий Telegram ID (додатний для користувача або "
+                            "від’ємний для групи), не @username. Дізнатися ID: /id"),
+        "allow_hidden_forward": ("⚠️ Відправник приховав профіль у пересланому повідомленні. "
+                                 "Попроси його надіслати /id або введи /allow <ID>."),
+        "allow_usage": "Використання: /allow <id> [підпис], /allow у групі або у відповідь на повідомлення.",
+        "deny_removed_user": "🗑 Забрано доступ користувача {ident}",
+        "deny_removed_group": "🗑 Забрано доступ групи {ident}",
+        "deny_env_managed": ("⚠️ {ident} задано в .env — змінювати його потрібно у файлі .env "
+                             "та перезапустити бота."),
+        "deny_not_found": "ℹ️ {ident} не знайдено у списку бази.",
+        "deny_usage": "Використання: /deny <id>, /deny у групі або у відповідь на повідомлення.",
         "bot_started": "✅ s.d.p працює\n\nВерсії:\n{r}",
         "lite_private": ("Я працюю в групах. Додай мене в чат — і я качатиму звідти\nкороткі відео з посилань."),
         "err_timeout": "час очікування вичерпано.",
@@ -835,6 +865,28 @@ T = {
         "start_group": "Drop short videos (TikTok / Reels / Shorts) - I'll download them.",
         "checking_versions": "Checking versions…",
         "your_id": "Your id: {id}",
+        "group_id": "Group ID: {chat_id}\nYour ID: {user_id}",
+        "access_mode_restricted": "restricted (allowlist active)",
+        "access_mode_open": "open (anyone can use)",
+        "access_status": "🔐 Access Mode: {mode}\n\n{body}",
+        "access_users_hdr": "Allowed Users:",
+        "access_groups_hdr": "Allowed Groups:",
+        "access_empty": "  (none)",
+        "access_mode_set": "🔐 Access Mode updated to: {mode}",
+        "access_usage": "Usage: /access or /access on | /access off",
+        "allow_added_user": "✅ Allowed User added: {ident}{label_part}",
+        "allow_added_group": "✅ Allowed Group added: {ident}{label_part}",
+        "allow_already_env": "ℹ️ {ident} is already allowed via .env{label_part}",
+        "allow_bad_ident": ("⚠️ A numeric Telegram ID is required (positive for user, "
+                            "negative for group), not @username. Check ID with /id"),
+        "allow_hidden_forward": ("⚠️ Forwarded sender hid their account privacy. "
+                                 "Ask them to run /id or pass /allow <ID>."),
+        "allow_usage": "Usage: /allow <id> [label], /allow inside a group, or reply /allow to a message.",
+        "deny_removed_user": "🗑 Removed Allowed User {ident}",
+        "deny_removed_group": "🗑 Removed Allowed Group {ident}",
+        "deny_env_managed": "⚠️ {ident} is configured in .env — edit .env and restart to remove it.",
+        "deny_not_found": "ℹ️ {ident} was not found in the runtime list.",
+        "deny_usage": "Usage: /deny <id>, /deny inside a group, or reply /deny to a message.",
         "bot_started": "✅ s.d.p is running\n\nVersions:\n{r}",
         "lite_private": ("I work in groups. Add me to a chat and I will grab\nshort videos from the links posted there."),
         "err_timeout": "timed out.",
@@ -1912,24 +1964,81 @@ def access_list_sync():
     return _settings_repository.list_access()
 
 
+def access_entries_sync(include_flags=False):
+    """Combine immutable .env Allowlist entries with runtime SQLite rows."""
+    rows = access_list_sync()
+    db_map = {(r["kind"], r["ident"]): r.get("label") or "" for r in rows}
+    entries = []
+    seen = set()
+    for kind, static_set in (("user", ALLOWED_USERS), ("group", ALLOWED_GROUPS)):
+        for ident in static_set:
+            in_db = (kind, ident) in db_map
+            item = {
+                "kind": kind,
+                "ident": ident,
+                "label": db_map.get((kind, ident), ""),
+                "source": "env",
+            }
+            if include_flags:
+                item["in_env"] = True
+                item["in_db"] = in_db
+            entries.append(item)
+            seen.add((kind, ident))
+    for r in rows:
+        key = (r["kind"], r["ident"])
+        if key in seen:
+            continue
+        item = {
+            "kind": r["kind"],
+            "ident": r["ident"],
+            "label": r.get("label") or "",
+            "source": "db",
+        }
+        if include_flags:
+            item["in_env"] = False
+            item["in_db"] = True
+        entries.append(item)
+    entries.sort(key=lambda e: (0 if e["kind"] == "user" else 1, (e["label"] or "").lower(), e["ident"]))
+    return entries
+
+
+
+
+def is_env_allowed(kind, ident):
+    """Return True if (kind, ident) is pinned in static .env Allowlist config."""
+    return ident in (ALLOWED_USERS if kind == "user" else ALLOWED_GROUPS)
 
 
 def whitelist_on():
-    """Whitelist off -> the bot works everywhere; on -> only listed chats."""
-    return str(setting("whitelist", "0") or "0").lower() in ("1", "true", "yes", "on")
-
-
-def chat_allowed(chat_id):
-    return ("chat", str(chat_id)) in _access
+    """Access Mode: DB toggle wins, otherwise WHITELIST env default (restricted=True)."""
+    raw = setting("whitelist")
+    return WHITELIST if raw is None else boolean_setting(raw)
 
 
 def resolve_access(user_id, username, chat_id, is_group=False):
     policy = AccessPolicy(
-        lite=LITE, admin_id=ADMIN_ID, database_healthy=_db_healthy,
-        whitelist=whitelist_on(), allowed_groups=frozenset(ALLOWED_CHATS),
-        listed_chats=frozenset(ident for kind, ident in _access if kind == "chat"),
+        lite=LITE,
+        admin_id=ADMIN_ID,
+        database_healthy=_db_healthy,
+        whitelist=whitelist_on(),
+        static_groups=ALLOWED_GROUPS,
+        listed_groups=frozenset(ident for kind, ident in _access if kind == "group"),
+        static_users=ALLOWED_USERS,
+        listed_users=frozenset(ident for kind, ident in _access if kind == "user"),
     )
     return policy.resolve(user_id, chat_id, is_group)
+
+
+def log_access_startup_warnings():
+    if _BAD_ALLOWED_USERS:
+        logger.warning("Ignoring invalid ALLOWED_USERS entries (positive numeric IDs required): %s",
+                       ", ".join(_BAD_ALLOWED_USERS))
+    if _BAD_ALLOWED_GROUPS:
+        logger.warning("Ignoring invalid ALLOWED_GROUPS entries (negative numeric IDs required): %s",
+                       ", ".join(_BAD_ALLOWED_GROUPS))
+    if not LITE and whitelist_on() and not ADMIN_ID:
+        logger.warning("ADMIN_ID is not set while restricted Access Mode is active — "
+                       "bot is fail-closed; send /id to the bot and set ADMIN_ID in .env")
 
 
 # ----------------------------------------------------------------------------
@@ -3369,8 +3478,8 @@ async def on_cookies_document(message, bot):
     return await _telegram_handlers.on_cookies_document(message, bot)
 
 
-async def cmd_start(message):
-    return await _telegram_handlers.cmd_start(message)
+async def cmd_start(message, bot=None):
+    return await _telegram_handlers.cmd_start(message, bot)
 
 
 async def handle_message(message, bot):
@@ -3577,7 +3686,8 @@ async def main():
     )
     if LITE:
         logger.info("LITE mode: groups only%s, no database, no cache, no Mini App",
-                    " (%d allowed chats)" % len(ALLOWED_CHATS) if ALLOWED_CHATS else "")
+                    " (%d allowed groups)" % len(ALLOWED_GROUPS) if ALLOWED_GROUPS else "")
+    log_access_startup_warnings()
 
     web_runner = await start_web_server(bot)
 
@@ -3713,7 +3823,7 @@ _http_routes = http_routes.HttpRoutes(http_routes.Dependencies(
     _source_label=lambda *args, **kwargs: _source_label(*args, **kwargs),
     _with_auth=lambda *args, **kwargs: _with_auth(*args, **kwargs),
     access_add_sync=lambda *args, **kwargs: access_add_sync(*args, **kwargs),
-    access_list_sync=lambda *args, **kwargs: access_list_sync(*args, **kwargs),
+    access_entries_sync=lambda *args, **kwargs: access_entries_sync(*args, **kwargs),
     access_remove_sync=lambda *args, **kwargs: access_remove_sync(*args, **kwargs),
     audio_too_enabled=lambda *args, **kwargs: audio_too_enabled(*args, **kwargs),
     cache_clear=lambda *args, **kwargs: cache_clear(*args, **kwargs),
@@ -3730,6 +3840,7 @@ _http_routes = http_routes.HttpRoutes(http_routes.Dependencies(
     extract_urls=lambda *args, **kwargs: extract_urls(*args, **kwargs),
     fetch_telegram_file=lambda *args, **kwargs: fetch_telegram_file(*args, **kwargs),
     flag=lambda *args, **kwargs: flag(*args, **kwargs),
+    is_env_allowed=lambda *args, **kwargs: is_env_allowed(*args, **kwargs),
     job_history=lambda *args, **kwargs: job_history(*args, **kwargs),
     process_url=lambda *args, **kwargs: process_url(*args, **kwargs),
     resolve_access=lambda *args, **kwargs: resolve_access(*args, **kwargs),
@@ -3781,6 +3892,9 @@ _telegram_handlers = telegram_handlers.TelegramHandlers(telegram_handlers.Depend
     _is_youtube_music=lambda *args, **kwargs: _is_youtube_music(*args, **kwargs),
     _needs_extended=lambda *args, **kwargs: _needs_extended(*args, **kwargs),
     _wants_audio=lambda *args, **kwargs: _wants_audio(*args, **kwargs),
+    access_add_sync=lambda *args, **kwargs: access_add_sync(*args, **kwargs),
+    access_entries_sync=lambda *args, **kwargs: access_entries_sync(*args, **kwargs),
+    access_remove_sync=lambda *args, **kwargs: access_remove_sync(*args, **kwargs),
     bot_delete_safe=lambda *args, **kwargs: bot_delete_safe(*args, **kwargs),
     check_cookie_authentication=lambda *args, **kwargs: check_cookie_authentication(*args, **kwargs),
     check_updates=lambda *args, **kwargs: check_updates(*args, **kwargs),
@@ -3791,6 +3905,7 @@ _telegram_handlers = telegram_handlers.TelegramHandlers(telegram_handlers.Depend
     extract_urls=lambda *args, **kwargs: extract_urls(*args, **kwargs),
     fetch_telegram_file=lambda *args, **kwargs: fetch_telegram_file(*args, **kwargs),
     handle_restore=lambda *args, **kwargs: handle_restore(*args, **kwargs),
+    is_env_allowed=lambda *args, **kwargs: is_env_allowed(*args, **kwargs),
     process_url=lambda *args, **kwargs: process_url(*args, **kwargs),
     reply_notice=lambda *args, **kwargs: reply_notice(*args, **kwargs),
     resolve_access=lambda *args, **kwargs: resolve_access(*args, **kwargs),
@@ -3804,6 +3919,7 @@ _telegram_handlers = telegram_handlers.TelegramHandlers(telegram_handlers.Depend
     t=lambda *args, **kwargs: t(*args, **kwargs),
     telegram_file_error=lambda *args, **kwargs: telegram_file_error(*args, **kwargs),
     tunable=lambda *args, **kwargs: tunable(*args, **kwargs),
+    whitelist_on=lambda *args, **kwargs: whitelist_on(*args, **kwargs),
     write_cobalt_cookies=lambda *args, **kwargs: write_cobalt_cookies(*args, **kwargs),
     get_COOKIES_FILE=lambda: COOKIES_FILE,
     get_COOKIES_MAX_BYTES=lambda: COOKIES_MAX_BYTES,

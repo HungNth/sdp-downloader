@@ -51,7 +51,7 @@ Set `MINIAPP_SCREENSHOT_DIR` to save screenshots for visual review.
 |---|---|
 | `test_links.py` | link and platform detection, stripping `?igsh=`, All-in not shadowing other services |
 | `test_settings.py` | live knobs stay within bounds, quality ladders are never empty, access model and migration from the old database |
-| `test_lite.py` | LITE writes nothing to disk, works in groups only, `ALLOWED_CHATS`, and most importantly does not break the full mode |
+| `test_lite.py` | LITE writes nothing to disk, works in groups only, `ALLOWED_GROUPS`, and most importantly does not break the full mode |
 | `test_i18n.py` | same keys in `uk`/`en`, no Ukrainian strings bypassing the dictionary, every `data-i18n` translated |
 | `test_sending.py` | external post titles never break a message: markdown parsing is off, no stray markers left in any string |
 | `test_cookies.py` | short-lived TikTok cookies are stripped on upload (a stale one turns every request into 403), login keys and other sites survive, the file stays parseable |

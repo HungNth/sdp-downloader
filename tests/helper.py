@@ -30,7 +30,8 @@ def load_bot(**env):
                          "WEBAPP_", "TELEGRAM_", "COOKIES_", "GITHUB_", "YTDLP_",
                          "PLAYLIST_", "THUMBNAILS", "LITE", "ALLOWED_", "AUDIO_",
                          "TITLES_", "BOT_", "ADMIN_", "STATS_", "FLOOD_", "JOB_",
-                         "CHAT_", "CHECK_", "CONCURRENT_", "POT_", "PROXY", "TIKWM")):
+                         "CHAT_", "CHECK_", "CONCURRENT_", "POT_", "PROXY", "TIKWM",
+                         "WHITELIST")):
             os.environ.pop(k, None)
     os.environ.update(base)
     try:

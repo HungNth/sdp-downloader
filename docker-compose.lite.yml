@@ -40,7 +40,7 @@ services:
       # added to. A group tells you its id if you send /id there.
       # Групи, де бот працює: -1001234,-1005678. Порожньо = будь-яка група,
       # куди його додали. Свій id група покаже командою /id.
-      ALLOWED_CHATS: ${ALLOWED_CHATS:-}
+      ALLOWED_GROUPS: ${ALLOWED_GROUPS:-}
 
       # --- what to download / що качати ---
       ENABLE_TIKTOK: ${ENABLE_TIKTOK:-1}

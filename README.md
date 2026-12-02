@@ -238,16 +238,16 @@ Only one variable is mandatory: `BOT_TOKEN`. Everything else has sane defaults.
 
 ### Who gets access
 
-One chat allow list and a switch:
+One Allowlist (`ALLOWED_USERS` / `ALLOWED_GROUPS` + runtime entries) and a switch (`WHITELIST`):
 
-- **off** (default) — the bot works in any chat;
-- **on** — only in listed chats, and in private it answers the admin only.
+- **on** (default in `.env`, `WHITELIST=1`) — only `ADMIN_ID`, listed users (in DM / Mini App), and listed groups;
+- **off** (`WHITELIST=0`) — the bot works in any chat.
 
 There are no access tiers: whoever is allowed gets everything. The panel is
 always admin-only.
 
 > In Lite the bot works in groups only, and the list is set through
-> `ALLOWED_CHATS`. If your bot is public, fill it in — otherwise anyone can add
+> `ALLOWED_GROUPS`. If your bot is public, fill it in — otherwise anyone can add
 > it to their own group and download videos using your server.
 
 ### Instagram cookies (optional)
