@@ -87,8 +87,9 @@ def test_components_do_not_import_entrypoint():
 def test_handler_registration_order_and_instance_isolation():
     from helper import load_bot
     first, second = load_bot(), load_bot()
-    expected = ["cmd_version", "cmd_id", "cmd_backup", "cmd_cookies", "on_cookies_text",
-                "on_cookies_document", "cmd_start", "handle_message"]
+    expected = ["cmd_version", "cmd_id", "cmd_backup", "cmd_cookies",
+                "cmd_access", "cmd_allow", "cmd_deny",
+                "on_cookies_text", "on_cookies_document", "cmd_start", "handle_message"]
     assert [handler.callback.__name__ for handler in first.dp.message.handlers] == expected
     assert all(handler.callback.__self__ is first._telegram_handlers
                for handler in first.dp.message.handlers)

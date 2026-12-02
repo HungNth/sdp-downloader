@@ -10,6 +10,7 @@ from aiogram import F
 from aiogram.enums import ChatType
 from aiogram.filters import Command
 from pathlib import Path
+from sdp.access import parse_access_ident
 from sdp.cookie_format import strip_volatile_cookies, parse_cookies_txt
 import asyncio
 
@@ -21,6 +22,9 @@ class Dependencies:
     _is_youtube_music: Callable[..., Any]
     _needs_extended: Callable[..., Any]
     _wants_audio: Callable[..., Any]
+    access_add_sync: Callable[..., Any]
+    access_entries_sync: Callable[..., Any]
+    access_remove_sync: Callable[..., Any]
     bot_delete_safe: Callable[..., Any]
     check_cookie_authentication: Callable[..., Any]
     check_updates: Callable[..., Any]
@@ -44,7 +48,10 @@ class Dependencies:
     t: Callable[..., Any]
     telegram_file_error: Callable[..., Any]
     tunable: Callable[..., Any]
+    whitelist_on: Callable[..., Any]
     write_cobalt_cookies: Callable[..., Any]
+    get_ALLOWED_GROUPS: Callable[[], Any]
+    get_ALLOWED_USERS: Callable[[], Any]
     get_COOKIES_FILE: Callable[[], Any]
     get_COOKIES_MAX_BYTES: Callable[[], Any]
     get_LITE: Callable[[], Any]
@@ -69,10 +76,173 @@ class TelegramHandlers:
         await message.reply(report, disable_notification=True)
 
     async def cmd_id(self, message):
+        chat = getattr(message, "chat", None)
+        chat_type = getattr(chat, "type", None)
+        if chat_type in (ChatType.GROUP, ChatType.SUPERGROUP):
+            uid = message.from_user.id if message.from_user else "?"
+            await message.reply(
+                self.deps.t("group_id", chat_id=chat.id, user_id=uid),
+                disable_notification=True,
+            )
+            return
         if message.from_user:
             await message.reply(
                 self.deps.t("your_id", id=message.from_user.id), disable_notification=True
             )
+
+    @staticmethod
+    def _user_label(user):
+        if not user:
+            return ""
+        name = (getattr(user, "full_name", None) or "").strip()
+        if name:
+            return name
+        first = (getattr(user, "first_name", None) or "").strip()
+        last = (getattr(user, "last_name", None) or "").strip()
+        full = " ".join(p for p in (first, last) if p)
+        return full or (getattr(user, "username", None) or "").strip()
+
+    def _resolve_access_target(self, message, arg_text):
+        cleaned = (arg_text or "").strip()
+        if cleaned:
+            parts = cleaned.split(maxsplit=1)
+            parsed = parse_access_ident(parts[0])
+            if parsed is None:
+                return None, "bad_ident"
+            label = parts[1].strip() if len(parts) > 1 else ""
+            return (parsed[0], parsed[1], label), None
+        reply = getattr(message, "reply_to_message", None)
+        if reply is not None:
+            origin = getattr(reply, "forward_origin", None)
+            if origin is not None:
+                sender = getattr(origin, "sender_user", None)
+                if sender is not None and getattr(sender, "id", 0) > 0:
+                    return ("user", str(sender.id), self._user_label(sender)), None
+                return None, "hidden_forward"
+            if getattr(reply, "forward_sender_name", None):
+                return None, "hidden_forward"
+            rfu = getattr(reply, "from_user", None)
+            if rfu is not None and getattr(rfu, "id", 0) > 0:
+                return ("user", str(rfu.id), self._user_label(rfu)), None
+            return None, "hidden_forward"
+        chat = getattr(message, "chat", None)
+        if getattr(chat, "type", None) in (ChatType.GROUP, ChatType.SUPERGROUP):
+            parsed = parse_access_ident(chat.id)
+            if parsed is not None:
+                return (parsed[0], parsed[1], (getattr(chat, "title", None) or "").strip()), None
+        return None, "usage"
+
+    def _format_access_report(self):
+        mode = self.deps.t(
+            "access_mode_restricted" if self.deps.whitelist_on() else "access_mode_open"
+        )
+        entries = self.deps.access_entries_sync(include_flags=True)
+        lines = []
+        for kind, hdr_key in (("user", "access_users_hdr"), ("group", "access_groups_hdr")):
+            lines.append(self.deps.t(hdr_key))
+            subset = [e for e in entries if e["kind"] == kind]
+            if not subset:
+                lines.append(self.deps.t("access_empty"))
+                continue
+            for entry in subset:
+                src = "env+db" if (entry.get("in_env") and entry.get("in_db")) else entry["source"]
+                label = f" — {entry['label']}" if entry.get("label") else ""
+                lines.append(f"• {entry['ident']}{label} [{src}]")
+        return self.deps.t("access_status", mode=mode, body="\n".join(lines))
+
+    async def cmd_access(self, message):
+        if self.deps.get_LITE() or not self.deps._is_admin(message):
+            return
+        parts = (message.text or "").split(maxsplit=1)
+        arg = parts[1].strip().lower() if len(parts) > 1 else ""
+        if not arg:
+            await message.reply(self._format_access_report(), disable_notification=True)
+            return
+        if arg in ("on", "off"):
+            await asyncio.to_thread(
+                self.deps.set_setting_sync, "whitelist", "1" if arg == "on" else "0"
+            )
+            await asyncio.to_thread(self.deps.settings_load_sync)
+            mode = self.deps.t(
+                "access_mode_restricted" if arg == "on" else "access_mode_open"
+            )
+            await message.reply(
+                self.deps.t("access_mode_set", mode=mode), disable_notification=True
+            )
+            return
+        await message.reply(self.deps.t("access_usage"), disable_notification=True)
+
+    async def cmd_allow(self, message):
+        if self.deps.get_LITE() or not self.deps._is_admin(message):
+            return
+        parts = (message.text or "").split(maxsplit=1)
+        target, err = self._resolve_access_target(message, parts[1] if len(parts) > 1 else "")
+        if err:
+            key = {"bad_ident": "allow_bad_ident", "hidden_forward": "allow_hidden_forward"}.get(
+                err, "allow_usage"
+            )
+            await message.reply(self.deps.t(key), disable_notification=True)
+            return
+        kind, ident, label = target
+        label_part = f" ({label})" if label else ""
+        in_env = (
+            ident in self.deps.get_ALLOWED_USERS()
+            if kind == "user"
+            else ident in self.deps.get_ALLOWED_GROUPS()
+        )
+        if in_env:
+            await message.reply(
+                self.deps.t("allow_already_env", ident=ident, label_part=label_part),
+                disable_notification=True,
+            )
+            return
+        await asyncio.to_thread(self.deps.access_add_sync, kind, ident, "full", label)
+        await asyncio.to_thread(self.deps.settings_load_sync)
+        key = "allow_added_user" if kind == "user" else "allow_added_group"
+        await message.reply(
+            self.deps.t(key, ident=ident, label_part=label_part),
+            disable_notification=True,
+        )
+
+    async def cmd_deny(self, message):
+        if self.deps.get_LITE() or not self.deps._is_admin(message):
+            return
+        parts = (message.text or "").split(maxsplit=1)
+        target, err = self._resolve_access_target(message, parts[1] if len(parts) > 1 else "")
+        if err:
+            key = {"bad_ident": "allow_bad_ident", "hidden_forward": "allow_hidden_forward"}.get(
+                err, "deny_usage"
+            )
+            await message.reply(self.deps.t(key), disable_notification=True)
+            return
+        kind, ident, _label = target
+        entries = await asyncio.to_thread(self.deps.access_entries_sync, True)
+        matching = next(
+            (e for e in entries if e["kind"] == kind and e["ident"] == ident), None
+        )
+        in_db = bool(matching and matching.get("in_db"))
+        in_env = (
+            ident in self.deps.get_ALLOWED_USERS()
+            if kind == "user"
+            else ident in self.deps.get_ALLOWED_GROUPS()
+        )
+        if in_db:
+            await asyncio.to_thread(self.deps.access_remove_sync, kind, ident)
+            await asyncio.to_thread(self.deps.settings_load_sync)
+        if in_env:
+            await message.reply(
+                self.deps.t("deny_env_managed", ident=ident), disable_notification=True
+            )
+            return
+        if in_db:
+            key = "deny_removed_user" if kind == "user" else "deny_removed_group"
+            await message.reply(
+                self.deps.t(key, ident=ident), disable_notification=True
+            )
+            return
+        await message.reply(
+            self.deps.t("deny_not_found", ident=ident), disable_notification=True
+        )
 
     async def cmd_backup(self, message, bot):
         """Send the SQLite database (stats, settings, access lists) to the admin."""
@@ -373,6 +543,9 @@ def register_handlers(dp, handlers):
     dp.message(Command("id"))(handlers.cmd_id)
     dp.message(Command("backup"))(handlers.cmd_backup)
     dp.message(Command("cookies"))(handlers.cmd_cookies)
+    dp.message(Command("access"))(handlers.cmd_access)
+    dp.message(Command("allow"))(handlers.cmd_allow)
+    dp.message(Command("deny"))(handlers.cmd_deny)
     dp.message(
         F.text.func(
             lambda s: (

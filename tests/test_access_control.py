@@ -169,3 +169,151 @@ async def test_unauthorized_start_help_and_links_behavior():
     await bot.cmd_start(msg_ok)
     msg_ok.reply.assert_awaited_once()
     assert msg_ok.reply.call_args.args[0] == bot.t("start_private")
+
+
+@pytest.mark.asyncio
+async def test_cmd_id_private_and_group_for_everyone():
+    bot = load_bot()
+    bot.db_init()
+    bot.settings_load_sync()
+
+    priv, _ = _make_fake_message(bot, bot.ChatType.PRIVATE, chat_id=4321, user_id=4321, text="/id")
+    await bot._telegram_handlers.cmd_id(priv)
+    priv.reply.assert_awaited_once()
+    assert "4321" in priv.reply.call_args.args[0]
+
+    grp, _ = _make_fake_message(bot, bot.ChatType.SUPERGROUP, chat_id=-100888, user_id=4321, text="/id")
+    await bot._telegram_handlers.cmd_id(grp)
+    grp.reply.assert_awaited_once()
+    reply_text = grp.reply.call_args.args[0]
+    assert "-100888" in reply_text
+    assert "4321" in reply_text
+
+
+@pytest.mark.asyncio
+async def test_access_allow_deny_ignore_non_admin():
+    bot = load_bot()
+    bot.db_init()
+    bot.settings_load_sync()
+
+    for cmd in ("/access", "/access off", "/allow 2001 Alice", "/deny 2001"):
+        m, _ = _make_fake_message(bot, bot.ChatType.PRIVATE, chat_id=999, user_id=999, text=cmd)
+        if cmd.startswith("/access"):
+            await bot._telegram_handlers.cmd_access(m)
+        elif cmd.startswith("/allow"):
+            await bot._telegram_handlers.cmd_allow(m)
+        else:
+            await bot._telegram_handlers.cmd_deny(m)
+        m.reply.assert_not_awaited()
+    assert bot.whitelist_on() is True
+    assert bot.access_list_sync() == []
+
+
+@pytest.mark.asyncio
+async def test_admin_access_allow_deny_workflow():
+    bot = load_bot(ALLOWED_USERS="101", ALLOWED_GROUPS="-1001")
+    bot.db_init()
+    bot.settings_load_sync()
+
+    # 1. Explicit /allow user and group
+    m_user, _ = _make_fake_message(bot, bot.ChatType.PRIVATE, chat_id=777, user_id=777, text="/allow 2001 Alice")
+    await bot._telegram_handlers.cmd_allow(m_user)
+    assert "2001" in m_user.reply.call_args.args[0]
+    assert bot.resolve_access(2001, "alice", 2001, False) == "extended"
+
+    m_grp, _ = _make_fake_message(bot, bot.ChatType.PRIVATE, chat_id=777, user_id=777, text="/allow -100222 Team Chat")
+    await bot._telegram_handlers.cmd_allow(m_grp)
+    assert "-100222" in m_grp.reply.call_args.args[0]
+    assert bot.resolve_access(555, "stranger", -100222, True) == "extended"
+
+    # 2. /access lists restricted status, users, groups, and sources
+    m_list, _ = _make_fake_message(bot, bot.ChatType.PRIVATE, chat_id=777, user_id=777, text="/access")
+    await bot._telegram_handlers.cmd_access(m_list)
+    txt = m_list.reply.call_args.args[0]
+    assert "101" in txt and "env" in txt
+    assert "2001" in txt and "Alice" in txt and "db" in txt
+    assert "-1001" in txt and "-100222" in txt and "Team Chat" in txt
+
+    # 3. /access off & on live toggle
+    m_off, _ = _make_fake_message(bot, bot.ChatType.PRIVATE, chat_id=777, user_id=777, text="/access off")
+    await bot._telegram_handlers.cmd_access(m_off)
+    assert bot.whitelist_on() is False
+    assert bot.resolve_access(8888, "x", 8888, False) == "extended"
+
+    m_on, _ = _make_fake_message(bot, bot.ChatType.PRIVATE, chat_id=777, user_id=777, text="/access on")
+    await bot._telegram_handlers.cmd_access(m_on)
+    assert bot.whitelist_on() is True
+    assert bot.resolve_access(8888, "x", 8888, False) == "none"
+
+    m_bad, _ = _make_fake_message(bot, bot.ChatType.PRIVATE, chat_id=777, user_id=777, text="/access maybe")
+    await bot._telegram_handlers.cmd_access(m_bad)
+    assert "/access" in m_bad.reply.call_args.args[0]
+
+    # 4. Reject @username and invalid IDs
+    for bad in ("/allow @alice", "/allow 0", "/allow abc"):
+        m_b, _ = _make_fake_message(bot, bot.ChatType.PRIVATE, chat_id=777, user_id=777, text=bad)
+        await bot._telegram_handlers.cmd_allow(m_b)
+        assert "/id" in m_b.reply.call_args.args[0] or "ID" in m_b.reply.call_args.args[0]
+
+    # 5. Shortcut: /allow inside a group with no args adds the group with its title
+    m_in_grp, _ = _make_fake_message(
+        bot, bot.ChatType.SUPERGROUP, chat_id=-100333, user_id=777, text="/allow", title="VIP Room"
+    )
+    await bot._telegram_handlers.cmd_allow(m_in_grp)
+    assert "-100333" in m_in_grp.reply.call_args.args[0]
+    assert bot.resolve_access(444, "u", -100333, True) == "extended"
+    assert any(r["ident"] == "-100333" and r["label"] == "VIP Room" for r in bot.access_list_sync())
+
+    # 6. Shortcut: /allow replying to a group member
+    target_msg = SimpleNamespace(
+        from_user=SimpleNamespace(id=3003, full_name="Bob Builder", username="bob"),
+        forward_origin=None,
+    )
+    m_rep, _ = _make_fake_message(
+        bot, bot.ChatType.GROUP, chat_id=-100333, user_id=777, text="/allow", reply_to=target_msg
+    )
+    await bot._telegram_handlers.cmd_allow(m_rep)
+    assert "3003" in m_rep.reply.call_args.args[0]
+    assert bot.resolve_access(3003, "bob", 3003, False) == "extended"
+
+    # 7. Shortcut: /allow replying to visible forward vs hidden forward in private chat
+    fwd_visible = SimpleNamespace(
+        from_user=SimpleNamespace(id=777, full_name="Admin", username="admin"),
+        forward_origin=SimpleNamespace(sender_user=SimpleNamespace(id=4004, full_name="Carol", username="carol")),
+    )
+    m_fwd, _ = _make_fake_message(
+        bot, bot.ChatType.PRIVATE, chat_id=777, user_id=777, text="/allow", reply_to=fwd_visible
+    )
+    await bot._telegram_handlers.cmd_allow(m_fwd)
+    assert bot.resolve_access(4004, "carol", 4004, False) == "extended"
+
+    fwd_hidden = SimpleNamespace(
+        from_user=SimpleNamespace(id=777, full_name="Admin", username="admin"),
+        forward_origin=SimpleNamespace(sender_user=None, sender_user_name="Hidden"),
+    )
+    m_hid, _ = _make_fake_message(
+        bot, bot.ChatType.PRIVATE, chat_id=777, user_id=777, text="/allow", reply_to=fwd_hidden
+    )
+    await bot._telegram_handlers.cmd_allow(m_hid)
+    assert "/id" in m_hid.reply.call_args.args[0]
+
+    # 8. /allow noting when ID is already in .env, and /deny behavior
+    m_env, _ = _make_fake_message(bot, bot.ChatType.PRIVATE, chat_id=777, user_id=777, text="/allow 101 Duplicate")
+    await bot._telegram_handlers.cmd_allow(m_env)
+    assert ".env" in m_env.reply.call_args.args[0]
+
+    m_deny_db, _ = _make_fake_message(bot, bot.ChatType.PRIVATE, chat_id=777, user_id=777, text="/deny 2001")
+    await bot._telegram_handlers.cmd_deny(m_deny_db)
+    assert bot.resolve_access(2001, "alice", 2001, False) == "none"
+
+    m_deny_grp, _ = _make_fake_message(
+        bot, bot.ChatType.SUPERGROUP, chat_id=-100333, user_id=777, text="/deny", title="VIP Room"
+    )
+    await bot._telegram_handlers.cmd_deny(m_deny_grp)
+    assert bot.resolve_access(444, "u", -100333, True) == "none"
+
+    m_deny_env, _ = _make_fake_message(bot, bot.ChatType.PRIVATE, chat_id=777, user_id=777, text="/deny 101")
+    await bot._telegram_handlers.cmd_deny(m_deny_env)
+    assert ".env" in m_deny_env.reply.call_args.args[0]
+    assert bot.resolve_access(101, "x", 101, False) == "extended"
+    assert not any(r["ident"] == "101" for r in bot.access_list_sync())
