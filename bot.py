@@ -381,7 +381,7 @@ SERVICES = {
                     "pats": [r"(?:www\.)?dailymotion\.com/[^\s]*", r"dai\.ly/[^\s]*"]},
     "bilibili": {"hidden": True, "label": "Bilibili", "default": False, "tier": "extended", "merge": True,
                  "engines": ("ytdlp", "cobalt"),
-                 "pats": [r"(?:www\.)?bilibili\.(?:com|tv)/[^\s]*", r"b23\.tv/[^\s]*"]},
+                 "pats": [r"(?:www\.|m\.)?bilibili\.(?:com|tv)/[^\s]*", r"b23\.tv/[^\s]*"]},
     "twitch": {"label": "Twitch", "default": False, "tier": "extended", "merge": True,
                "engines": ("ytdlp", "cobalt"),
                "pats": [r"(?:www\.|clips\.|m\.)?twitch\.tv/[^\s]*"]},
@@ -2157,6 +2157,28 @@ def _canonical_douyin_url(url):
     return None
 
 
+_BILIBILI_VIDEO_RE = re.compile(
+    r"^/(?:[a-z]{2}(?:-[a-z]{2,4})?/)?video/((?:BV[0-9A-Za-z]+|av\d+))/?$",
+    re.IGNORECASE,
+)
+
+
+def _canonical_bilibili_url(url):
+    """Return canonical https://www.bilibili.com/video/<id>/ when extractable, else None."""
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return None
+    host = (parts.hostname or "").lower()
+    if host not in ("bilibili.com", "www.bilibili.com", "m.bilibili.com"):
+        return None
+    m = _BILIBILI_VIDEO_RE.match(parts.path or "")
+    if not m:
+        return None
+    base = f"https://www.bilibili.com/video/{m.group(1)}/"
+    return f"{base}?{parts.query}" if parts.query else base
+
+
 def instagram_session_ready():
     """Check local session presence/expiry, not whether Instagram accepts it.
 
@@ -2642,6 +2664,18 @@ async def _do_process(bot, message, url, is_private, want_audio, plat, source):
             url = _canonical_douyin_url(resolved) or resolved
         else:
             url = canon
+    elif plat == "bilibili":
+        canon = _canonical_bilibili_url(url)
+        if canon is not None:
+            url = canon
+        else:
+            host = (urlsplit(url).hostname or "").lower()
+            if host == "b23.tv" or host.endswith(".b23.tv"):
+                resolved = await resolve_redirect(url)
+                if resolved != url and not await url_is_safe(resolved):
+                    await reply_notice(message, t("cant_link"), bot=bot)
+                    return "fail", source
+                url = _canonical_bilibili_url(resolved) or resolved
     story = _is_instagram_story(url)
     if story and not await asyncio.to_thread(instagram_session_ready):
         _FAIL_REASON.set("err_private")
