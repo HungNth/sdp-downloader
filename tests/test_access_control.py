@@ -491,3 +491,88 @@ async def test_http_api_allowed_user_vs_admin_and_stranger_boundaries(web_client
     ):
         r = await client.request(method, path, headers=user_hdr, **kwargs)
         assert r.status == 403, f"expected 403 for Allowed User on {method} {path}, got {r.status}"
+
+
+@pytest.mark.asyncio
+async def test_sync_bot_commands_registers_default_group_admin_and_admin_scopes():
+    from aiogram.types import (
+        BotCommandScopeAllChatAdministrators,
+        BotCommandScopeChat,
+        BotCommandScopeDefault,
+    )
+
+    bot = load_bot(ADMIN_ID="777")
+    fake_bot = SimpleNamespace(set_my_commands=AsyncMock())
+    await bot.sync_bot_commands(fake_bot)
+
+    calls = {type(c.kwargs["scope"]): c for c in fake_bot.set_my_commands.await_args_list}
+    assert set(calls) == {
+        BotCommandScopeDefault,
+        BotCommandScopeAllChatAdministrators,
+        BotCommandScopeChat,
+    }
+
+    default_cmds = calls[BotCommandScopeDefault].args[0]
+    assert [c.command for c in default_cmds] == ["start", "help", "id"]
+
+    grp_admin_cmds = calls[BotCommandScopeAllChatAdministrators].args[0]
+    assert [c.command for c in grp_admin_cmds] == ["start", "help", "id", "access", "allow", "deny"]
+
+    admin_call = calls[BotCommandScopeChat]
+    assert admin_call.kwargs["scope"].chat_id == 777
+    admin_cmds = admin_call.args[0]
+    assert [c.command for c in admin_cmds] == [
+        "start", "help", "id", "access", "allow", "deny", "cookies", "backup", "version"
+    ]
+
+    for call in fake_bot.set_my_commands.await_args_list:
+        for cmd in call.args[0]:
+            assert 1 <= len(cmd.description) <= 256
+
+
+@pytest.mark.asyncio
+async def test_sync_bot_commands_lite_omits_full_only_commands():
+    bot = load_bot(LITE=1, ADMIN_ID="777")
+    fake_bot = SimpleNamespace(set_my_commands=AsyncMock())
+    await bot.sync_bot_commands(fake_bot)
+
+    for call in fake_bot.set_my_commands.await_args_list:
+        names = [c.command for c in call.args[0]]
+        for forbidden in ("access", "allow", "deny", "backup", "cookies"):
+            assert forbidden not in names
+
+    last_cmds = [c.command for c in fake_bot.set_my_commands.await_args_list[-1].args[0]]
+    assert last_cmds == ["start", "help", "id", "version"]
+
+
+@pytest.mark.asyncio
+async def test_sync_bot_commands_swallows_scope_errors_gracefully(caplog):
+    from aiogram.types import BotCommandScopeChat
+
+    bot = load_bot(ADMIN_ID="777")
+
+    async def fail_admin_chat(_commands, scope=None):
+        if isinstance(scope, BotCommandScopeChat):
+            raise RuntimeError("chat not found")
+
+    fake_bot = SimpleNamespace(set_my_commands=AsyncMock(side_effect=fail_admin_chat))
+    with caplog.at_level(logging.WARNING):
+        await bot.sync_bot_commands(fake_bot)
+    assert fake_bot.set_my_commands.await_count == 3
+    assert any("commands" in r.message.lower() for r in caplog.records)
+
+
+def test_main_calls_sync_bot_commands():
+    import ast
+    from helper import read
+
+    tree = ast.parse(read("bot.py"))
+    main_fn = next(
+        n for n in tree.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "main"
+    )
+    called = [
+        node.func.id
+        for node in ast.walk(main_fn)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+    ]
+    assert "sync_bot_commands" in called

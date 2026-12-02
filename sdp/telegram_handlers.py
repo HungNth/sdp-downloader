@@ -9,6 +9,12 @@ from typing import Any, Callable
 from aiogram import F
 from aiogram.enums import ChatType
 from aiogram.filters import Command
+from aiogram.types import (
+    BotCommand,
+    BotCommandScopeAllChatAdministrators,
+    BotCommandScopeChat,
+    BotCommandScopeDefault,
+)
 from pathlib import Path
 from sdp.access import parse_access_ident
 from sdp.cookie_format import strip_volatile_cookies, parse_cookies_txt
@@ -553,3 +559,46 @@ def register_handlers(dp, handlers):
     dp.message(F.document)(handlers.on_cookies_document)
     dp.message(Command("start", "help"))(handlers.cmd_start)
     dp.message(F.text | F.caption)(handlers.handle_message)
+
+
+def build_command_scopes(t, *, lite=False, admin_id=0):
+    """Build Telegram slash-command menus scoped by role so admins see management commands."""
+    base = [
+        BotCommand(command="start", description=t("cmd_desc_start")),
+        BotCommand(command="help", description=t("cmd_desc_help")),
+        BotCommand(command="id", description=t("cmd_desc_id")),
+    ]
+    admin_ops = [
+        BotCommand(command="access", description=t("cmd_desc_access")),
+        BotCommand(command="allow", description=t("cmd_desc_allow")),
+        BotCommand(command="deny", description=t("cmd_desc_deny")),
+    ]
+    scopes = [(BotCommandScopeDefault(), base)]
+    scopes.append((
+        BotCommandScopeAllChatAdministrators(),
+        base if lite else base + admin_ops,
+    ))
+    if admin_id:
+        admin_private = (
+            base + [BotCommand(command="version", description=t("cmd_desc_version"))]
+            if lite
+            else base
+            + admin_ops
+            + [
+                BotCommand(command="cookies", description=t("cmd_desc_cookies")),
+                BotCommand(command="backup", description=t("cmd_desc_backup")),
+                BotCommand(command="version", description=t("cmd_desc_version")),
+            ]
+        )
+        scopes.append((BotCommandScopeChat(chat_id=admin_id), admin_private))
+    return scopes
+
+
+async def sync_bot_commands(bot, t, *, lite=False, admin_id=0, logger=None):
+    """Push slash-command menus to Telegram Bot API; log and continue on scope errors."""
+    for scope, commands in build_command_scopes(t, lite=lite, admin_id=admin_id):
+        try:
+            await bot.set_my_commands(commands, scope=scope)
+        except Exception as exc:  # noqa: BLE001
+            if logger is not None:
+                logger.warning("Failed to sync Telegram commands for %s: %s", type(scope).__name__, exc)

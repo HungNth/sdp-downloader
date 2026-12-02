@@ -61,6 +61,7 @@ class Dependencies:
     settings_load_sync: Callable[..., Any]
     spawn: Callable[..., Any]
     svc_label: Callable[..., Any]
+    sync_bot_commands: Callable[..., Any]
     titles_mode: Callable[..., Any]
     tunable: Callable[..., Any]
     url_is_safe: Callable[..., Any]
@@ -417,6 +418,8 @@ class HttpRoutes:
                             continue
                         await asyncio.to_thread(self.deps.set_setting_sync, k, val)
                 await asyncio.to_thread(self.deps.settings_load_sync)
+                if "lang" in body:
+                    await self.deps.sync_bot_commands(bot)
             return web.json_response(
                 {
                     "ok": True,

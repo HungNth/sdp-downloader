@@ -779,6 +779,15 @@ T = {
                              "та перезапустити бота."),
         "deny_not_found": "ℹ️ {ident} не знайдено у списку бази.",
         "deny_usage": "Використання: /deny <id>, /deny у групі або у відповідь на повідомлення.",
+        "cmd_desc_start": "Почати роботу з ботом",
+        "cmd_desc_help": "Довідка щодо користування",
+        "cmd_desc_id": "Показати Telegram ID",
+        "cmd_desc_access": "Перегляд і перемикач доступу",
+        "cmd_desc_allow": "Додати користувача чи групу",
+        "cmd_desc_deny": "Забрати доступ користувача чи групи",
+        "cmd_desc_cookies": "Стан cookies (delete — видалити)",
+        "cmd_desc_backup": "Отримати резервну копію бази",
+        "cmd_desc_version": "Перевірити оновлення версій",
         "bot_started": "✅ s.d.p працює\n\nВерсії:\n{r}",
         "lite_private": ("Я працюю в групах. Додай мене в чат — і я качатиму звідти\nкороткі відео з посилань."),
         "err_timeout": "час очікування вичерпано.",
@@ -887,6 +896,15 @@ T = {
         "deny_env_managed": "⚠️ {ident} is configured in .env — edit .env and restart to remove it.",
         "deny_not_found": "ℹ️ {ident} was not found in the runtime list.",
         "deny_usage": "Usage: /deny <id>, /deny inside a group, or reply /deny to a message.",
+        "cmd_desc_start": "Start using the bot",
+        "cmd_desc_help": "Show usage instructions",
+        "cmd_desc_id": "Show Telegram ID",
+        "cmd_desc_access": "View or toggle Access Mode",
+        "cmd_desc_allow": "Allow a user or group ID",
+        "cmd_desc_deny": "Revoke user or group access",
+        "cmd_desc_cookies": "Manage cookies status or delete",
+        "cmd_desc_backup": "Download SQLite database backup",
+        "cmd_desc_version": "Check library and bot versions",
         "bot_started": "✅ s.d.p is running\n\nVersions:\n{r}",
         "lite_private": ("I work in groups. Add me to a chat and I will grab\nshort videos from the links posted there."),
         "err_timeout": "timed out.",
@@ -3516,6 +3534,12 @@ async def cmd_start(message, bot=None):
     return await _telegram_handlers.cmd_start(message, bot)
 
 
+async def sync_bot_commands(bot):
+    return await telegram_handlers.sync_bot_commands(
+        bot, t, lite=LITE, admin_id=ADMIN_ID, logger=logger
+    )
+
+
 async def handle_message(message, bot):
     return await _telegram_handlers.handle_message(message, bot)
 
@@ -3701,6 +3725,7 @@ async def main():
     logger.info("Flood control: %d retries, %.1fs between sends per chat",
                 tunable("flood_retries"), tunable("chat_interval"))
     me = await bot.get_me()
+    await sync_bot_commands(bot)
 
     enabled = [
         name
@@ -3889,6 +3914,7 @@ _http_routes = http_routes.HttpRoutes(http_routes.Dependencies(
     settings_load_sync=lambda *args, **kwargs: settings_load_sync(*args, **kwargs),
     spawn=lambda *args, **kwargs: spawn(*args, **kwargs),
     svc_label=lambda *args, **kwargs: svc_label(*args, **kwargs),
+    sync_bot_commands=lambda *args, **kwargs: sync_bot_commands(*args, **kwargs),
     titles_mode=lambda *args, **kwargs: titles_mode(*args, **kwargs),
     tunable=lambda *args, **kwargs: tunable(*args, **kwargs),
     url_is_safe=lambda *args, **kwargs: url_is_safe(*args, **kwargs),
