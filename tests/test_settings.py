@@ -168,21 +168,27 @@ class TestAccess(unittest.TestCase):
         self.bot.settings_load_sync()
 
     def test_whitelist_off_means_open(self):
-        self.assertEqual(self.bot.resolve_access(5, "u", 5, False), "extended")
-        self.assertEqual(self.bot.resolve_access(5, "u", -100, True), "extended")
+        bot = load_bot(WHITELIST=0)
+        bot.db_init()
+        bot.settings_load_sync()
+        self.assertEqual(bot.resolve_access(5, "u", 5, False), "extended")
+        self.assertEqual(bot.resolve_access(5, "u", -100, True), "extended")
 
-    def test_whitelist_on_limits_to_listed_chats(self):
-        self.bot.access_add_sync("chat", "-100123", "full", "Own chat")
+    def test_whitelist_on_limits_to_listed_entries(self):
+        self.bot.access_add_sync("group", "-100123", "full", "Own chat")
+        self.bot.access_add_sync("user", "42", "full", "Friend")
         self.bot.set_setting_sync("whitelist", "1")
         self.bot.settings_load_sync()
         self.assertEqual(self.bot.resolve_access(5, "u", -100123, True), "extended")
         self.assertEqual(self.bot.resolve_access(5, "u", -100999, True), "none")
+        self.assertEqual(self.bot.resolve_access(42, "friend", 42, False), "extended")
+        self.assertEqual(self.bot.resolve_access(42, "friend", -100999, True), "none")
         self.assertEqual(self.bot.resolve_access(5, "u", 5, False), "none",
-                         "private chats with the whitelist on — admin only")
+                         "unlisted private chats with the whitelist on — admin only")
         self.assertEqual(self.bot.resolve_access(777, "u", 777, False), "admin")
 
     def test_migration_from_old_model(self):
-        """An old database: "listed only" mode, plus users and access levels."""
+        """An old database: "listed only" mode, plus legacy @username and chat kind."""
         import sqlite3
         bot = load_bot()
         con = sqlite3.connect(bot.STATS_DB)
@@ -200,9 +206,10 @@ class TestAccess(unittest.TestCase):
         bot.settings_load_sync()
         self.assertEqual(bot.setting("whitelist"), "1",
                          "the mode should have turned into a toggle")
-        self.assertEqual([r["ident"] for r in bot.access_list_sync()], ["-100123"])
+        rows = bot.access_list_sync()
+        self.assertEqual([(r["kind"], r["ident"]) for r in rows], [("group", "-100123")])
         self.assertNotIn(("user", "@someone"), bot._access,
-                         "user entries should be gone")
+                         "non-numeric user entries should be gone")
 
 
 if __name__ == "__main__":

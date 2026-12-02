@@ -1,5 +1,7 @@
-"""SQLite schema history. No application imports or schema changes."""
+"""SQLite schema history. No bot entrypoint imports."""
 import logging
+from sdp.access import parse_access_ident
+
 logger = logging.getLogger("video-bot")
 
 def _mig_1_base(con):
@@ -25,13 +27,15 @@ def _mig_1_base(con):
 
 
 def _mig_2_whitelist(con):
-    """The one-time move to the simple model: a whitelist of chats, no levels."""
+    """Convert legacy access_mode rows to whitelist; fresh DBs stay unset to inherit env."""
     row = con.execute("SELECT value FROM settings WHERE key='whitelist'").fetchone()
     if row is not None:
         return
     old = con.execute("SELECT value FROM settings WHERE key='access_mode'").fetchone()
+    if old is None:
+        return
     con.execute("INSERT INTO settings(key,value) VALUES('whitelist',?)",
-                ("0" if (not old or old[0] == "open") else "1",))
+                ("0" if old[0] == "open" else "1",))
     con.execute("DELETE FROM access WHERE kind<>'chat'")
     con.execute("UPDATE access SET level='full'")
     logger.info("Access model migrated to the chat whitelist")
@@ -58,8 +62,33 @@ def _mig_5_jobs(con):
     con.execute("CREATE INDEX IF NOT EXISTS idx_jobs_owner ON jobs(user_id, created)")
 
 
+def _mig_6_access_kinds(con):
+    """Normalize access rows into explicit numeric 'user' and 'group' entries."""
+    rows = con.execute("SELECT kind, ident, level, label FROM access").fetchall()
+    for kind, ident, _level, label in rows:
+        parsed = parse_access_ident(ident)
+        if parsed is None:
+            con.execute("DELETE FROM access WHERE kind=? AND ident=?", (kind, ident))
+            continue
+        expected_kind, norm = parsed
+        if kind == "chat" and expected_kind == "group":
+            con.execute(
+                "INSERT OR IGNORE INTO access(kind,ident,level,label) VALUES('group',?,'full',?)",
+                (norm, label),
+            )
+            con.execute("DELETE FROM access WHERE kind=? AND ident=?", (kind, ident))
+        elif kind != expected_kind:
+            con.execute("DELETE FROM access WHERE kind=? AND ident=?", (kind, ident))
+        elif ident != norm:
+            con.execute(
+                "INSERT OR IGNORE INTO access(kind,ident,level,label) VALUES(?,?,'full',?)",
+                (kind, norm, label),
+            )
+            con.execute("DELETE FROM access WHERE kind=? AND ident=?", (kind, ident))
+
+
 MIGRATIONS = (_mig_1_base, _mig_2_whitelist, _mig_3_indexes, _mig_4_cookie_metadata,
-              _mig_5_jobs)
+              _mig_5_jobs, _mig_6_access_kinds)
 
 
 EVENT_COLUMNS = frozenset((

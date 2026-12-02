@@ -212,6 +212,8 @@ async def test_downloader_size_limit_notices_auto_delete_in_group(bot, monkeypat
 @pytest.mark.asyncio
 async def test_multiple_failing_links_in_one_group_message_delete_independently(bot, monkeypatch):
     _patch_sleep(monkeypatch, bot)
+    bot.access_add_sync("group", "-100401", "full", "Test group")
+    bot.settings_load_sync()
     bot._restoring = True
     msg, fake_bot = _make_fake_message(
         bot,
@@ -282,6 +284,8 @@ async def test_media_delivery_and_command_replies_are_never_deleted(bot, monkeyp
     bot.settings_load_sync()
 
     # Command replies in group
+    bot.access_add_sync("group", "-100601", "full", "Test group")
+    bot.settings_load_sync()
     msg_cmd, bot_cmd = _make_fake_message(bot, bot.ChatType.GROUP, chat_id=-100601)
     await bot._telegram_handlers.cmd_id(msg_cmd)
     await bot._telegram_handlers.cmd_start(msg_cmd)

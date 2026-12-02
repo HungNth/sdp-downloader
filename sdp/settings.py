@@ -44,4 +44,4 @@ class SettingsRepository:
 
     def list_access(self):
         return self.query("SELECT kind,ident,level,label FROM access "
-                          "WHERE kind='chat' ORDER BY label, ident")
+                          "WHERE kind IN ('user','group') ORDER BY kind, label, ident")

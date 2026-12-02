@@ -78,7 +78,14 @@ from sdp.web_auth import ChatTarget, verify_webapp_init_data as verify_init_data
 from sdp import downloaders
 from sdp import http_routes
 from sdp import telegram_handlers
-from sdp.access import AccessPolicy, norm_ident, boolean_setting, bounded_setting
+from sdp.access import (
+    AccessPolicy,
+    boolean_setting,
+    bounded_setting,
+    norm_ident,
+    parse_access_ident,
+    parse_env_ids,
+)
 from sdp.settings import SettingsRepository
 from sdp.database import Database
 from sdp.migrations import MIGRATIONS, EVENT_COLUMNS, migrate
@@ -150,11 +157,11 @@ ADMIN_ID = int(os.getenv("ADMIN_ID", "0") or 0)
 # LITE: drop the bot into a group and forget about it. No database, no cache,
 # no Mini App, no private chat — just short videos where they are posted.
 LITE = os.getenv("LITE", "0").strip().lower() in ("1", "true", "yes", "on")
-# LITE only: chats the bot may work in. Empty = any group it is added to.
-ALLOWED_CHATS = {
-    c.strip() for c in os.getenv("ALLOWED_CHATS", "").replace(";", ",").split(",")
-    if c.strip()
-}
+# Access Mode default (1 = restricted, 0 = open). Live toggles in SQLite override this.
+WHITELIST = boolean_setting(os.getenv("WHITELIST", "1") or "1")
+# Baseline Allowed Users (positive numeric IDs) and Allowed Groups (negative numeric IDs).
+ALLOWED_USERS, _BAD_ALLOWED_USERS = parse_env_ids(os.getenv("ALLOWED_USERS", ""), "user")
+ALLOWED_GROUPS, _BAD_ALLOWED_GROUPS = parse_env_ids(os.getenv("ALLOWED_GROUPS", ""), "group")
 # Defaults for the two behaviour switches that LITE cannot edit at runtime.
 AUDIO_TOO = os.getenv("AUDIO_TOO", "0").strip().lower() in ("1", "true", "yes", "on")
 TITLES_MODE = os.getenv("TITLES_MODE", "private").strip().lower()
@@ -1915,21 +1922,39 @@ def access_list_sync():
 
 
 def whitelist_on():
-    """Whitelist off -> the bot works everywhere; on -> only listed chats."""
-    return str(setting("whitelist", "0") or "0").lower() in ("1", "true", "yes", "on")
+    """Access Mode: DB toggle wins, otherwise WHITELIST env default (restricted=True)."""
+    raw = setting("whitelist")
+    return WHITELIST if raw is None else boolean_setting(raw)
 
 
 def chat_allowed(chat_id):
-    return ("chat", str(chat_id)) in _access
+    return ("group", str(chat_id)) in _access or str(chat_id) in ALLOWED_GROUPS
 
 
 def resolve_access(user_id, username, chat_id, is_group=False):
     policy = AccessPolicy(
-        lite=LITE, admin_id=ADMIN_ID, database_healthy=_db_healthy,
-        whitelist=whitelist_on(), allowed_groups=frozenset(ALLOWED_CHATS),
-        listed_chats=frozenset(ident for kind, ident in _access if kind == "chat"),
+        lite=LITE,
+        admin_id=ADMIN_ID,
+        database_healthy=_db_healthy,
+        whitelist=whitelist_on(),
+        static_groups=ALLOWED_GROUPS,
+        listed_groups=frozenset(ident for kind, ident in _access if kind == "group"),
+        static_users=ALLOWED_USERS,
+        listed_users=frozenset(ident for kind, ident in _access if kind == "user"),
     )
     return policy.resolve(user_id, chat_id, is_group)
+
+
+def log_access_startup_warnings():
+    if _BAD_ALLOWED_USERS:
+        logger.warning("Ignoring invalid ALLOWED_USERS entries (positive numeric IDs required): %s",
+                       ", ".join(_BAD_ALLOWED_USERS))
+    if _BAD_ALLOWED_GROUPS:
+        logger.warning("Ignoring invalid ALLOWED_GROUPS entries (negative numeric IDs required): %s",
+                       ", ".join(_BAD_ALLOWED_GROUPS))
+    if not LITE and whitelist_on() and not ADMIN_ID:
+        logger.warning("ADMIN_ID is not set while restricted Access Mode is active — "
+                       "bot is fail-closed; send /id to the bot and set ADMIN_ID in .env")
 
 
 # ----------------------------------------------------------------------------
@@ -3369,8 +3394,8 @@ async def on_cookies_document(message, bot):
     return await _telegram_handlers.on_cookies_document(message, bot)
 
 
-async def cmd_start(message):
-    return await _telegram_handlers.cmd_start(message)
+async def cmd_start(message, bot=None):
+    return await _telegram_handlers.cmd_start(message, bot)
 
 
 async def handle_message(message, bot):
@@ -3577,7 +3602,8 @@ async def main():
     )
     if LITE:
         logger.info("LITE mode: groups only%s, no database, no cache, no Mini App",
-                    " (%d allowed chats)" % len(ALLOWED_CHATS) if ALLOWED_CHATS else "")
+                    " (%d allowed groups)" % len(ALLOWED_GROUPS) if ALLOWED_GROUPS else "")
+    log_access_startup_warnings()
 
     web_runner = await start_web_server(bot)
 

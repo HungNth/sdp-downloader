@@ -43,14 +43,14 @@ class TestLiteAccess(unittest.TestCase):
         self.assertEqual(bot.resolve_access(777, "u", 777, False), "none",
                          "in LITE not even the admin downloads in private")
 
-    def test_allowed_chats(self):
-        bot = load_bot(LITE=1, ALLOWED_CHATS="-100123, -100456")
-        self.assertEqual(bot.ALLOWED_CHATS, {"-100123", "-100456"})
+    def test_allowed_groups(self):
+        bot = load_bot(LITE=1, ALLOWED_GROUPS="-100123, -100456")
+        self.assertEqual(bot.ALLOWED_GROUPS, frozenset({"-100123", "-100456"}))
         self.assertEqual(bot.resolve_access(5, "u", -100123, True), "lite")
         self.assertEqual(bot.resolve_access(5, "u", -100999, True), "none")
 
     def test_empty_list_means_any_group(self):
-        bot = load_bot(LITE=1, ALLOWED_CHATS="")
+        bot = load_bot(LITE=1, ALLOWED_GROUPS="")
         self.assertEqual(bot.resolve_access(5, "u", -100999, True), "lite")
 
     def test_lite_level_is_not_extended(self):
@@ -84,7 +84,8 @@ class TestFullNotAffected(unittest.TestCase):
         bot.settings_load_sync()
         self.assertTrue(os.path.exists(bot.STATS_DB))
         self.assertTrue(bot.WEBAPP_ENABLED)
-        self.assertEqual(bot.resolve_access(5, "u", 5, False), "extended")
+        self.assertEqual(bot.resolve_access(777, "admin", 777, False), "admin")
+        self.assertEqual(bot.resolve_access(5, "u", 5, False), "none")
 
 
 if __name__ == "__main__":

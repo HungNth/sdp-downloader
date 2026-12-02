@@ -294,13 +294,26 @@ class TelegramHandlers:
         except Exception:
             pass
 
-    async def cmd_start(self, message):
+    async def cmd_start(self, message, bot=None):
         is_private = message.chat.type == ChatType.PRIVATE
         if self.deps.get_LITE():
             await message.reply(
                 self.deps.t("lite_private") if is_private else self.deps.t("start_group"),
                 disable_notification=True,
             )
+            return
+        is_group = message.chat.type in (ChatType.GROUP, ChatType.SUPERGROUP)
+        fu = message.from_user
+        level = self.deps.resolve_access(
+            fu.id if fu else None, fu.username if fu else None, message.chat.id, is_group
+        )
+        if level == "none":
+            if self.deps.setting("notify_no_access", "0") == "1":
+                await self.deps.reply_notice(
+                    message,
+                    self.deps.t("no_access"),
+                    bot=bot or getattr(message, "bot", None),
+                )
             return
         await message.reply(
             self.deps.t("start_private") if is_private else self.deps.t("start_group"),

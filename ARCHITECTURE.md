@@ -96,13 +96,13 @@ and answers a short hint in private.
 
 ## 2. Access layer (before any work starts)
 
-1. **Chat allow list** — a single switch:
-   - **off** (default): the bot works in any chat, everything is available;
-   - **on**: only chats from the list, and in private it answers the admin only.
+1. **Allowlist & Access Mode** — a switch (`WHITELIST=1` default) plus unioned `.env` (`ALLOWED_USERS`, `ALLOWED_GROUPS`) and SQLite entries:
+   - **on** (default): only `ADMIN_ID`, listed users (DM / Mini App), and listed groups;
+   - **off**: the bot works in any chat, everything is available.
 2. **No access tiers** — whoever is allowed gets everything: YouTube, playlists,
-   MP3, All-in. Only `admin` stands apart — the Mini App and service commands.
+   MP3, All-in. Only `admin` stands apart — the Mini App Settings and service commands.
 3. **Limits**: links per message, parallel downloads per user and in total.
-4. **LITE**: access is decided by `ALLOWED_CHATS` — empty means any group.
+4. **LITE**: access is decided by `ALLOWED_GROUPS` — empty means any group.
 
 ---
 
