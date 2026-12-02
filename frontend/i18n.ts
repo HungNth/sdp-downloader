@@ -11,7 +11,7 @@ export const I: Record<string, Record<string, string>> = {
     video_quality: "Якість відео",
     audio_quality: "Бітрейт MP3",
     main_nav: "Основна навігація",
-    remove_chat: "Видалити чат",
+    remove_entry: "Видалити запис",
     mode_label: "Режим",
     mode_video: "Відео",
     mode_audio: "MP3",
@@ -85,7 +85,6 @@ export const I: Record<string, Record<string, string>> = {
     wl_hint:
       "Вимкнено — бот відкритий для всіх. Увімкнено — працює лише для адміна, дозволених користувачів і груп.",
     add_chat: "Додати ID",
-    wl_bad: "Потрібен числовий Telegram ID.",
     wl_bad_ident: "Потрібен числовий Telegram ID (додатний для користувача або від’ємний для групи).",
     wl_env_managed: "Запис задано в .env — щоб видалити, зміни .env і перезапусти бота.",
     notify_label: "Повідомляти про відсутність доступу",
@@ -213,7 +212,7 @@ export const I: Record<string, Record<string, string>> = {
     video_quality: "Video quality",
     audio_quality: "MP3 bitrate",
     main_nav: "Main navigation",
-    remove_chat: "Remove chat",
+    remove_entry: "Remove entry",
     mode_label: "Mode",
     mode_video: "Video",
     mode_audio: "MP3",
@@ -287,7 +286,6 @@ export const I: Record<string, Record<string, string>> = {
     wl_hint:
       "Off — bot is open to anyone. On — restricted to admin, Allowed Users, and Allowed Groups.",
     add_chat: "Add ID",
-    wl_bad: "A numeric Telegram ID is required.",
     wl_bad_ident: "A numeric Telegram ID is required (positive for user, negative for group).",
     wl_env_managed: "Managed via .env — edit .env and restart the bot to remove it.",
     notify_label: "Notify about missing access",

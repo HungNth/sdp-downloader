@@ -35,6 +35,7 @@ class Dependencies:
     extract_urls: Callable[..., Any]
     fetch_telegram_file: Callable[..., Any]
     handle_restore: Callable[..., Any]
+    is_env_allowed: Callable[..., Any]
     process_url: Callable[..., Any]
     reply_notice: Callable[..., Any]
     resolve_access: Callable[..., Any]
@@ -50,8 +51,6 @@ class Dependencies:
     tunable: Callable[..., Any]
     whitelist_on: Callable[..., Any]
     write_cobalt_cookies: Callable[..., Any]
-    get_ALLOWED_GROUPS: Callable[[], Any]
-    get_ALLOWED_USERS: Callable[[], Any]
     get_COOKIES_FILE: Callable[[], Any]
     get_COOKIES_MAX_BYTES: Callable[[], Any]
     get_LITE: Callable[[], Any]
@@ -172,25 +171,26 @@ class TelegramHandlers:
             return
         await message.reply(self.deps.t("access_usage"), disable_notification=True)
 
-    async def cmd_allow(self, message):
-        if self.deps.get_LITE() or not self.deps._is_admin(message):
-            return
+    async def _resolve_or_reply(self, message, fallback_usage_key):
         parts = (message.text or "").split(maxsplit=1)
         target, err = self._resolve_access_target(message, parts[1] if len(parts) > 1 else "")
         if err:
             key = {"bad_ident": "allow_bad_ident", "hidden_forward": "allow_hidden_forward"}.get(
-                err, "allow_usage"
+                err, fallback_usage_key
             )
             await message.reply(self.deps.t(key), disable_notification=True)
+            return None
+        return target
+
+    async def cmd_allow(self, message):
+        if self.deps.get_LITE() or not self.deps._is_admin(message):
+            return
+        target = await self._resolve_or_reply(message, "allow_usage")
+        if target is None:
             return
         kind, ident, label = target
         label_part = f" ({label})" if label else ""
-        in_env = (
-            ident in self.deps.get_ALLOWED_USERS()
-            if kind == "user"
-            else ident in self.deps.get_ALLOWED_GROUPS()
-        )
-        if in_env:
+        if self.deps.is_env_allowed(kind, ident):
             await message.reply(
                 self.deps.t("allow_already_env", ident=ident, label_part=label_part),
                 disable_notification=True,
@@ -207,13 +207,8 @@ class TelegramHandlers:
     async def cmd_deny(self, message):
         if self.deps.get_LITE() or not self.deps._is_admin(message):
             return
-        parts = (message.text or "").split(maxsplit=1)
-        target, err = self._resolve_access_target(message, parts[1] if len(parts) > 1 else "")
-        if err:
-            key = {"bad_ident": "allow_bad_ident", "hidden_forward": "allow_hidden_forward"}.get(
-                err, "deny_usage"
-            )
-            await message.reply(self.deps.t(key), disable_notification=True)
+        target = await self._resolve_or_reply(message, "deny_usage")
+        if target is None:
             return
         kind, ident, _label = target
         entries = await asyncio.to_thread(self.deps.access_entries_sync, True)
@@ -221,11 +216,7 @@ class TelegramHandlers:
             (e for e in entries if e["kind"] == kind and e["ident"] == ident), None
         )
         in_db = bool(matching and matching.get("in_db"))
-        in_env = (
-            ident in self.deps.get_ALLOWED_USERS()
-            if kind == "user"
-            else ident in self.deps.get_ALLOWED_GROUPS()
-        )
+        in_env = self.deps.is_env_allowed(kind, ident)
         if in_db:
             await asyncio.to_thread(self.deps.access_remove_sync, kind, ident)
             await asyncio.to_thread(self.deps.settings_load_sync)

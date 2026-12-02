@@ -2004,14 +2004,15 @@ def access_entries_sync(include_flags=False):
 
 
 
+def is_env_allowed(kind, ident):
+    """Return True if (kind, ident) is pinned in static .env Allowlist config."""
+    return ident in (ALLOWED_USERS if kind == "user" else ALLOWED_GROUPS)
+
+
 def whitelist_on():
     """Access Mode: DB toggle wins, otherwise WHITELIST env default (restricted=True)."""
     raw = setting("whitelist")
     return WHITELIST if raw is None else boolean_setting(raw)
-
-
-def chat_allowed(chat_id):
-    return ("group", str(chat_id)) in _access or str(chat_id) in ALLOWED_GROUPS
 
 
 def resolve_access(user_id, username, chat_id, is_group=False):
@@ -3823,7 +3824,6 @@ _http_routes = http_routes.HttpRoutes(http_routes.Dependencies(
     _with_auth=lambda *args, **kwargs: _with_auth(*args, **kwargs),
     access_add_sync=lambda *args, **kwargs: access_add_sync(*args, **kwargs),
     access_entries_sync=lambda *args, **kwargs: access_entries_sync(*args, **kwargs),
-    access_list_sync=lambda *args, **kwargs: access_list_sync(*args, **kwargs),
     access_remove_sync=lambda *args, **kwargs: access_remove_sync(*args, **kwargs),
     audio_too_enabled=lambda *args, **kwargs: audio_too_enabled(*args, **kwargs),
     cache_clear=lambda *args, **kwargs: cache_clear(*args, **kwargs),
@@ -3840,6 +3840,7 @@ _http_routes = http_routes.HttpRoutes(http_routes.Dependencies(
     extract_urls=lambda *args, **kwargs: extract_urls(*args, **kwargs),
     fetch_telegram_file=lambda *args, **kwargs: fetch_telegram_file(*args, **kwargs),
     flag=lambda *args, **kwargs: flag(*args, **kwargs),
+    is_env_allowed=lambda *args, **kwargs: is_env_allowed(*args, **kwargs),
     job_history=lambda *args, **kwargs: job_history(*args, **kwargs),
     process_url=lambda *args, **kwargs: process_url(*args, **kwargs),
     resolve_access=lambda *args, **kwargs: resolve_access(*args, **kwargs),
@@ -3860,8 +3861,6 @@ _http_routes = http_routes.HttpRoutes(http_routes.Dependencies(
     verify_webapp_init_data=lambda *args, **kwargs: verify_webapp_init_data(*args, **kwargs),
     whitelist_on=lambda *args, **kwargs: whitelist_on(*args, **kwargs),
     get_ADMIN_ID=lambda: ADMIN_ID,
-    get_ALLOWED_GROUPS=lambda: ALLOWED_GROUPS,
-    get_ALLOWED_USERS=lambda: ALLOWED_USERS,
     get_API_RATE_LIMIT=lambda: API_RATE_LIMIT,
     get_API_RATE_WINDOW=lambda: API_RATE_WINDOW,
     get_BOT_TOKEN=lambda: BOT_TOKEN,
@@ -3906,6 +3905,7 @@ _telegram_handlers = telegram_handlers.TelegramHandlers(telegram_handlers.Depend
     extract_urls=lambda *args, **kwargs: extract_urls(*args, **kwargs),
     fetch_telegram_file=lambda *args, **kwargs: fetch_telegram_file(*args, **kwargs),
     handle_restore=lambda *args, **kwargs: handle_restore(*args, **kwargs),
+    is_env_allowed=lambda *args, **kwargs: is_env_allowed(*args, **kwargs),
     process_url=lambda *args, **kwargs: process_url(*args, **kwargs),
     reply_notice=lambda *args, **kwargs: reply_notice(*args, **kwargs),
     resolve_access=lambda *args, **kwargs: resolve_access(*args, **kwargs),
@@ -3921,8 +3921,6 @@ _telegram_handlers = telegram_handlers.TelegramHandlers(telegram_handlers.Depend
     tunable=lambda *args, **kwargs: tunable(*args, **kwargs),
     whitelist_on=lambda *args, **kwargs: whitelist_on(*args, **kwargs),
     write_cobalt_cookies=lambda *args, **kwargs: write_cobalt_cookies(*args, **kwargs),
-    get_ALLOWED_GROUPS=lambda: ALLOWED_GROUPS,
-    get_ALLOWED_USERS=lambda: ALLOWED_USERS,
     get_COOKIES_FILE=lambda: COOKIES_FILE,
     get_COOKIES_MAX_BYTES=lambda: COOKIES_MAX_BYTES,
     get_LITE=lambda: LITE,

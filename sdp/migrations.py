@@ -62,6 +62,14 @@ def _mig_5_jobs(con):
     con.execute("CREATE INDEX IF NOT EXISTS idx_jobs_owner ON jobs(user_id, created)")
 
 
+def _replace_access_row(con, old_kind, old_ident, new_kind, new_ident, label):
+    con.execute(
+        "INSERT OR IGNORE INTO access(kind,ident,level,label) VALUES(?,?,'full',?)",
+        (new_kind, new_ident, label),
+    )
+    con.execute("DELETE FROM access WHERE kind=? AND ident=?", (old_kind, old_ident))
+
+
 def _mig_6_access_kinds(con):
     """Normalize access rows into explicit numeric 'user' and 'group' entries."""
     rows = con.execute("SELECT kind, ident, level, label FROM access").fetchall()
@@ -71,19 +79,9 @@ def _mig_6_access_kinds(con):
             con.execute("DELETE FROM access WHERE kind=? AND ident=?", (kind, ident))
             continue
         expected_kind, norm = parsed
-        if kind == "chat" and expected_kind == "group":
-            con.execute(
-                "INSERT OR IGNORE INTO access(kind,ident,level,label) VALUES('group',?,'full',?)",
-                (norm, label),
-            )
-            con.execute("DELETE FROM access WHERE kind=? AND ident=?", (kind, ident))
+        if kind == "chat" or (kind == expected_kind and ident != norm):
+            _replace_access_row(con, kind, ident, expected_kind, norm, label)
         elif kind != expected_kind:
-            con.execute("DELETE FROM access WHERE kind=? AND ident=?", (kind, ident))
-        elif ident != norm:
-            con.execute(
-                "INSERT OR IGNORE INTO access(kind,ident,level,label) VALUES(?,?,'full',?)",
-                (kind, norm, label),
-            )
             con.execute("DELETE FROM access WHERE kind=? AND ident=?", (kind, ident))
 
 

@@ -383,6 +383,17 @@ async def test_http_api_access_sync_and_env_immutability(web_client):
     assert bad_resp.status == 400
     assert (await bad_resp.json())["error"] == "bad_ident"
 
+    mismatch_resp = await client.post(
+        "/api/access", headers=admin_hdr, json={"ident": "123", "kind": "group"}
+    )
+    assert mismatch_resp.status == 400
+    assert (await mismatch_resp.json())["error"] == "bad_ident"
+
+    # Adding an .env-managed ID via HTTP succeeds without writing a shadowed DB row.
+    add_env = await client.post("/api/access", headers=admin_hdr, json={"ident": "101", "label": "Dup"})
+    assert add_env.status == 200
+    assert not any(r["ident"] == "101" for r in bot.access_list_sync())
+
     add_grp = await client.post(
         "/api/access", headers=admin_hdr, json={"ident": "-100777", "label": "Dev Group"}
     )
@@ -451,6 +462,13 @@ async def test_http_api_allowed_user_vs_admin_and_stranger_boundaries(web_client
 
     assert (await client.get("/api/history", headers=user_hdr)).status == 200
     assert (await client.get("/api/history", headers=stranger_hdr)).status == 403
+
+    assert (await client.get("/api/thumb", headers=user_hdr)).status == 404
+    assert (await client.get("/api/thumb", headers=stranger_hdr)).status == 403
+    assert (await client.post("/api/jobs/missing/cancel", headers=user_hdr)).status == 404
+    assert (await client.post("/api/jobs/missing/cancel", headers=stranger_hdr)).status == 403
+    assert (await client.post("/api/jobs/missing/retry", headers=user_hdr)).status == 404
+    assert (await client.post("/api/jobs/missing/retry", headers=stranger_hdr)).status == 403
 
     monkeypatch.setattr(bot, "expand_targets", AsyncMock(return_value=["https://youtu.be/abc"]))
     monkeypatch.setattr(bot, "process_url", AsyncMock())

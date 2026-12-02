@@ -386,7 +386,7 @@ function Access() {
           {a.source !== "env" && (
             <button
               disabled={save.isPending}
-              aria-label={tr("remove_chat") + " " + a.ident}
+              aria-label={tr("remove_entry") + " " + a.ident}
               onClick={() =>
                 save.mutate({ ident: a.ident, kind: a.kind, action: "remove" })
               }
